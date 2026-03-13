@@ -1,5 +1,3 @@
-import { getGuidedStepPrompt, getPromptBundle } from '../src/prompts/index.js';
-
 const DEFAULT_LOGIN_CODE = '246810';
 const DEFAULT_CF_MODEL = '@cf/meta/llama-3.1-8b-instruct';
 
@@ -41,6 +39,49 @@ const INFO_LABELS = {
     date: 'Found date',
     location: 'Found location',
     issue: 'Problem description',
+  },
+};
+
+const GUIDED_STEP_PROMPTS = {
+  s0: {
+    key: 'guided_team_local_v1',
+    scene: 'guided_team_setup',
+    task: '帮助用户建立 D1 团队配置，明确牵头人、参与角色、时间节点和协同节奏。',
+  },
+  s1: {
+    key: 'guided_problem_v1',
+    scene: 'guided_problem_definition',
+    task: '收集 D2 问题定义，包括现象、标准、偏差、发现地点和影响范围。',
+  },
+  s2: {
+    key: 'guided_containment_v1',
+    scene: 'guided_containment',
+    task: '收集 D3 临时围堵措施，明确对象、范围、责任人和完成时间。',
+  },
+  s3: {
+    key: 'guided_root_cause_v1',
+    scene: 'guided_root_cause',
+    task: '收集 D4 根因分析，区分发生原因与流出原因。',
+  },
+  s4: {
+    key: 'guided_action_v1',
+    scene: 'guided_corrective_action',
+    task: '收集 D5 永久纠正措施，并让措施与原因逐条对应。',
+  },
+  s5: {
+    key: 'guided_validation_v1',
+    scene: 'guided_validation',
+    task: '收集 D6 效果验证，包括指标、样本、周期和结果。',
+  },
+  s6: {
+    key: 'guided_prevention_v1',
+    scene: 'guided_prevention',
+    task: '收集 D7 防止再发措施，包括文件更新、培训、防错和横向展开。',
+  },
+  s7: {
+    key: 'guided_closure_v1',
+    scene: 'guided_closure',
+    task: '收集 D8 结案说明、未结事项和后续跟踪安排。',
   },
 };
 
@@ -512,6 +553,41 @@ function buildLocalGuidedTeamPrompt(locale = 'zh') {
   };
 }
 
+function buildGuidedPrompt(stepCode, locale = 'zh') {
+  const zh = normalizeLocale(locale) === 'zh';
+  if (stepCode === 's0') {
+    return buildLocalGuidedTeamPrompt(locale);
+  }
+
+  const base = GUIDED_STEP_PROMPTS[stepCode];
+  if (!base) {
+    return {
+      key: `${stepCode}_local`,
+      scene: stepCode,
+      task: zh ? '补充当前步骤内容。' : 'Complete the current guided step.',
+    };
+  }
+
+  if (zh) {
+    return { ...base };
+  }
+
+  const englishTasks = {
+    s1: 'Collect a D2 problem statement with symptom, standard, deviation, location, and scope.',
+    s2: 'Collect D3 containment actions with object, scope, owner, and timing.',
+    s3: 'Collect D4 root cause analysis and separate occurrence cause from escape cause.',
+    s4: 'Collect D5 permanent corrective actions and map each action to a cause.',
+    s5: 'Collect D6 validation details including metric, sample, period, and result.',
+    s6: 'Collect D7 prevention actions such as document updates, training, poka-yoke, and horizontal deployment.',
+    s7: 'Collect D8 closure notes, open items, and follow-up arrangement.',
+  };
+
+  return {
+    ...base,
+    task: englishTasks[stepCode] || base.task,
+  };
+}
+
 function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
   const normalized = normalizeLocale(locale);
   const zh = normalized === 'zh';
@@ -588,13 +664,13 @@ function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
 function buildGuidedSteps(locale = 'zh') {
   return [
     { stepCode: 's0', prompt: buildLocalGuidedTeamPrompt(locale) },
-    { stepCode: 's1', prompt: getGuidedStepPrompt('s1', locale) },
-    { stepCode: 's2', prompt: getGuidedStepPrompt('s2', locale) },
-    { stepCode: 's3', prompt: getGuidedStepPrompt('s3', locale) },
-    { stepCode: 's4', prompt: getGuidedStepPrompt('s4', locale) },
-    { stepCode: 's5', prompt: getGuidedStepPrompt('s5', locale) },
-    { stepCode: 's6', prompt: getGuidedStepPrompt('s6', locale) },
-    { stepCode: 's7', prompt: getGuidedStepPrompt('s7', locale) },
+    { stepCode: 's1', prompt: buildGuidedPrompt('s1', locale) },
+    { stepCode: 's2', prompt: buildGuidedPrompt('s2', locale) },
+    { stepCode: 's3', prompt: buildGuidedPrompt('s3', locale) },
+    { stepCode: 's4', prompt: buildGuidedPrompt('s4', locale) },
+    { stepCode: 's5', prompt: buildGuidedPrompt('s5', locale) },
+    { stepCode: 's6', prompt: buildGuidedPrompt('s6', locale) },
+    { stepCode: 's7', prompt: buildGuidedPrompt('s7', locale) },
   ];
 }
 
@@ -883,11 +959,12 @@ async function buildReportResponse({ env, body, mode }) {
 
 async function handleGuidedSteps(problemId, locale = 'zh') {
   const normalizedLocale = normalizeLocale(locale);
+  const steps = buildGuidedSteps(normalizedLocale);
   return jsonResponse({
     ok: true,
     problemId: defaultProblemId(problemId),
-    promptBundle: { ...getPromptBundle(normalizedLocale).guidedSteps, s0: buildLocalGuidedTeamPrompt(normalizedLocale) },
-    data: buildGuidedSteps(normalizedLocale),
+    promptBundle: Object.fromEntries(steps.map((item) => [item.stepCode, item.prompt])),
+    data: steps,
   });
 }
 
