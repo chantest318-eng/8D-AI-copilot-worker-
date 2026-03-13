@@ -1,0 +1,709 @@
+8D AI助手 技术实现方案总文档
+1. 文档目的
+本文档用于把当前关于 8D AI助手 的关键实现方案统一收敛成一份技术基线文档，供产品设计、技术开发、架
+构决策与后续迭代使用。
+重点覆盖以下问题：
+产品最优技术实现路径
+网页端注册登录方案
+订阅收费与权限控制方案
+支付成功后的回调与同步方案
+API 接口清单
+Prompt 配置策略
+模板配置策略
+风险、成本与阶段性实现边界
+2. 总体结论
+2.1 当前最优路线
+8D AI助手当前不应走“重后端 + 重解析 + 重企业协同”的平台路线，而应走：
+轻后端 + 配置驱动 + AI 主链路优先 + 快速上线验证收费
+推荐技术路径：
+前端：Cloudflare Pages + React + TypeScript + Vite
+后端 / AI 网关：Cloudflare Workers（沿用现有 V5 基线）
+结构化数据：Cloudflare D1
+缓存 / 限流 / 轻配置：Cloudflare KV
+附件存储预留：Cloudflare R2（后续版本）
+认证：邮箱验证码 / Magic Link，辅以 Google 登录
+支付：成熟第三方支付平台 + Worker webhook
+2.2 架构原则
+先做 8D 主链路，不先做企业平台
+先做配置化 Prompt 和模板，不硬编码
+先做套餐等级 + 配额计数 + 功能开关，不做复杂 RBAC
+先做 webhook 驱动的订阅开通，不以前端 success 页为准
+附件解析、扩展工具箱、团队协同全部后置
+1.
+2.
+3.
+4.
+5.
+6.
+7.
+8.
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+1
+
+-- 1 of 15 --
+
+3. 当前阶段最值得投入的能力
+3.1 应优先投入
+当前最值钱、最形成壁垒的能力不是工程堆料，而是：
+Prompt 质量
+模板质量
+信息不足判断逻辑
+逻辑校验规则
+导出体验
+升级与收费拦截路径
+3.2 不应优先投入
+以下能力当前阶段投入产出比低，应后置：
+附件上传解析
+5Why / 鱼骨图 / 思维导图 / 数据表
+团队协作与组织权限
+企业系统集成（MES / QMS / ERP）
+复杂支付、税务、发票、席位计费体系
+4. 用户注册与登录实现方案
+4.1 结论
+当前不建议做 用户名 + 密码注册体系。
+推荐方案：
+邮箱验证码登录 / Magic Link（主方案）
+Google 登录（辅助方案）
+4.2 原因
+不做用户名密码的原因：
+会增加密码加密、重置、找回、风控等低价值工作
+会显著增加安全维护成本
+对当前阶段的核心产品价值没有贡献
+4.3 用户名策略
+“用户名”不作为登录凭证，只作为显示字段。
+也就是：
+登录凭证：邮箱 / Google 账号
+1.
+2.
+3.
+4.
+5.
+6.
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+•
+•
+•
+2
+
+-- 2 of 15 --
+
+用户名： display_name
+首次登录自动创建账号并分配默认昵称
+用户后续可自行修改显示名
+4.4 登录流程
+未登录用户可访问
+首页
+功能介绍页
+定价页
+示例内容
+必须登录后才可访问
+新建问题
+保存草稿
+一键生成
+引导式流程
+导出报告
+4.5 首次登录后系统动作
+用户首次登录成功后，系统自动：
+创建 users 记录
+创建默认 subscriptions 记录
+默认套餐设置为 free
+初始化免费额度
+默认模板设为 制造业通用模板
+5. 订阅收费与权限实现方案
+5.1 结论
+当前订阅收费权限不应设计为复杂权限系统，而应采用：
+套餐等级 + 配额计数 + 功能开关
+5.2 权限模型
+套餐等级
+当前正式售卖层级建议：
+free
+pro
+enterprise （先人工交付，不 fully self-serve）
+团队版先预留，不作为当前正式上线版本。
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+3
+
+-- 3 of 15 --
+
+功能控制层
+每个套餐通过配置控制：
+可用模板
+可用导出格式
+是否可用 AI 完整补全
+是否可用净版导出
+是否可用单段重生成
+是否可用专用模板
+配额控制层
+对免费版和部分高级动作进行次数控制，例如：
+免费版每月 3 次一键生成
+免费版每月 1 次引导式完整流程
+免费版 1 次 AI 完整报告试用导出
+专业版高级功能不限次
+5.3 权限判断逻辑
+所有核心业务动作由服务端统一判断：
+用户是否已登录
+当前套餐是否有效
+当前套餐是否有该功能权限
+当前配额是否已用完
+通过后才执行实际业务动作
+成功后扣减额度
+前端只做展示与升级引导，不负责最终放行。
+5.4 免费版建议权限
+可用
+制造业通用模板
+每月 3 次一键生成
+每月 1 次引导式流程
+PDF 导出
+AI 完整报告试用导出 1 次
+基础逻辑提示
+不可用
+专用模板
+Word / Markdown / PPT 导出
+净版导出
+单段重生成
+附件解析
+扩展工具箱
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+6.
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+4
+
+-- 4 of 15 --
+
+5.5 专业版建议权限
+可用
+不限次一键生成
+不限次引导流程
+AI 完整补全不限次
+行业/产品专用模板
+PDF / Markdown / Word / PPT 导出
+净版导出
+单段重生成
+完整逻辑校验
+后续开放
+附件识别
+5Why / 鱼骨图等工具箱
+6. 支付成功后的回调与同步方案
+6.1 结论
+支付成功后的同步必须分成两条线：
+前端同步跳转：支付完成后，用户浏览器跳回成功页
+服务端异步确认：支付平台 webhook 通知 Worker，真正更新订阅状态
+真正可信的权限开通依据是：
+支付平台 webhook 到达并被服务端验签处理成功
+而不是用户浏览器跳回成功页。
+6.2 正确流程
+Step 1：用户点击升级
+前端调用：
+POST /api/billing/create-checkout-session
+Worker 创建支付会话，并返回支付链接。
+Step 2：用户完成支付
+支付平台会：
+浏览器跳回 /billing/success
+同时服务端 POST webhook 到 /api/webhooks/{provider}
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+•
+•
+5
+
+-- 5 of 15 --
+
+Step 3：Worker 接收 webhook
+Worker 必须执行：
+验证 webhook 签名
+解析事件类型
+判断事件是否已处理（幂等）
+更新本地支付记录
+更新 subscriptions
+更新 users.plan_level
+标记事件已处理
+Step 4：成功页轮询订阅状态
+前端成功页加载时，不直接显示“已升级成功”，而是先显示：
+正在确认支付结果…
+然后请求：
+GET /api/billing/plan
+若后端已完成订阅更新，则展示升级成功。
+6.3 风控原则
+webhook 必须验签
+webhook 必须幂等
+权限开通只认服务端数据库状态
+success 页面只负责展示，不直接赋权
+7. 核心数据结构
+7.1 用户表 users
+字段 	说明
+user_id 	用户ID
+email 	登录邮箱
+display_name 显示名
+auth_provider email / google
+plan_level 	free / pro / enterprise
+status 	active / disabled
+created_at 	创建时间
+last_login_at 最近登录时间
+1.
+2.
+3.
+4.
+5.
+6.
+7.
+1.
+2.
+3.
+4.
+6
+
+-- 6 of 15 --
+
+7.2 订阅表 subscriptions
+字段 	说明
+subscription_id 订阅ID
+user_id 	用户ID
+plan_level 	free / pro / enterprise
+billing_cycle 	monthly / yearly / manual
+start_at 	开始时间
+end_at 	到期时间
+renew_status 	auto_renew / cancel_at_period_end / none
+payment_status active / unpaid / expired / trial
+provider 	stripe / manual / none
+说明： - Free 用户也建议有一条订阅记录，保持逻辑统一。
+7.3 套餐功能配置表 plan_feature_config
+字段 	说明
+plan_level 	套餐等级
+feature_key 功能键
+enabled 	是否启用
+limit_value 限额值
+reset_cycle monthly / none
+extra_config 扩展配置
+7.4 使用记录表 usage_counter
+字段 	说明
+id 	记录ID
+user_id 	用户ID
+feature_key 功能键
+period_key 周期标识，如 2026-03
+used_count 已使用次数
+updated_at 更新时间
+7
+
+-- 7 of 15 --
+
+7.5 支付会话表 payment_session
+字段 	说明
+id 	本地支付会话ID
+user_id 	用户ID
+provider 	第三方支付平台
+provider_session_id 第三方会话ID
+plan_level 	目标套餐
+billing_cycle 	月付/年付
+amount 	金额
+currency 	币种
+status 	created / paid / failed / expired
+created_at 	创建时间
+updated_at 	更新时间
+7.6 webhook 事件表 payment_webhook_event
+字段 	说明
+id 	本地事件ID
+provider 	支付平台
+provider_event_id 第三方事件ID
+event_type 	事件类型
+payload 	原始事件体
+processed 	是否已处理
+processed_at 	处理时间
+created_at 	接收时间
+作用： - 防止 webhook 重复处理
+8. 核心功能键设计
+建议统一定义 feature_key ，避免后续权限控制混乱。
+基础功能
+one_click_generate
+guided_flow
+•
+•
+8
+
+-- 8 of 15 --
+
+complete_generate
+complete_generate_export_trial
+validate_report
+paragraph_regenerate
+模板相关
+template_mfg_general
+template_industry_specialized
+导出相关
+export_pdf
+export_md
+export_docx
+export_ppt
+export_clean_version
+后续预留
+attachment_parse
+tool_5why
+tool_fishbone
+tool_mindmap
+tool_datatable
+9. API 接口清单
+9.1 问题与报告主链路
+POST /api/problems
+创建问题记录。
+PATCH /api/problems/{problemId}
+更新问题基础信息。
+GET /api/problems/{problemId}
+获取问题详情、报告、校验结果和套餐权限。
+POST /api/problems/{problemId}/info-check
+检查信息是否不足，返回缺失项与提示语。
+POST /api/problems/{problemId}/generate
+一键生成 8D 初稿。
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+9
+
+-- 9 of 15 --
+
+POST /api/problems/{problemId}/complete-generate
+在完整模式下生成带标签完整报告。
+GET /api/problems/{problemId}/guided-steps
+获取引导式步骤状态。
+POST /api/problems/{problemId}/guided-steps/{stepCode}
+提交当前步骤回答并返回阶段输出。
+POST /api/problems/{problemId}/guided-steps/assemble
+汇总引导过程生成完整 8D。
+PATCH /api/reports/{reportId}/sections/{sectionCode}
+更新单章节。
+POST /api/reports/{reportId}/paragraphs/{paragraphId}/regenerate
+单段重生成。
+POST /api/reports/{reportId}/validate
+执行逻辑校验。
+POST /api/reports/{reportId}/export
+导出 PDF / Markdown / Word / PPT。
+9.2 模板与权限
+GET /api/templates
+获取当前用户可用模板列表。
+GET /api/billing/plan
+获取当前套餐、功能权限和剩余额度。
+9.3 支付与订阅
+POST /api/billing/create-checkout-session
+创建支付会话，返回支付链接。
+POST /api/webhooks/{provider}
+支付平台 webhook 回调。
+10
+
+-- 10 of 15 --
+
+10. Prompt 配置策略
+10.1 核心原则
+Prompt 不能散落在代码中，而应配置化管理。原因：
+行业模板会不断增加
+严谨模式和完整模式规则不同
+校验器规则会持续迭代
+后期需要版本化管理
+10.2 Prompt 配置表建议
+prompt_master
+字段 	说明
+promptKey 	Prompt 唯一键
+scene 	one_click / guided_step / validate / regenerate
+mode 	strict / complete / universal
+templateGroup 	manufacturing_general / auto_parts / battery 等
+systemPrompt 	系统角色定义
+developerPrompt 场景规则定义
+outputSchema 	输出结构要求
+isActive 	是否启用
+version 	版本号
+10.3 Prompt 场景划分
+一键生成 Prompt
+严谨模式：只基于用户输入，缺失处标记【待确认】
+完整模式：允许补全，但必须打上【AI假设】/【虚构】/【待人工核实】
+引导式步骤 Prompt
+每一步只推进当前步骤
+一次只问关键问题
+对表层答案继续追问
+输出固定三段：当前结论 / 仍缺失的信息 / 下一步建议
+校验器 Prompt
+目标不是重写全文，而是指出问题点、影响和修正建议
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+11
+
+-- 11 of 15 --
+
+单段重生成 Prompt
+只改当前段，不污染其他章节
+完整模式新增内容继续带标签
+11. 模板配置策略
+11.1 结论
+模板不只是换文案，而是同时决定：
+字段提示差异
+术语风格差异
+引导重点差异
+校验规则差异
+导出结构差异
+11.2 模板配置表建议
+template_config
+字段 	说明
+templateId 	模板ID
+templateName 	模板名称
+planLevel 	free / pro / enterprise
+templateGroup 	模板分组
+productCategory 产品类别
+processCategory 工艺类别
+uiProfile 	页面字段展示配置
+promptBindings 绑定的 promptKey
+validationProfile 校验规则增强配置
+exportProfile 	导出配置
+isDefault 	是否默认模板
+11.3 当前模板策略
+免费版
+默认只提供 制造业通用模板
+专业版
+提供行业与产品专用模板
+•
+•
+•
+•
+•
+•
+•
+•
+•
+12
+
+-- 12 of 15 --
+
+建议优先模板：
+汽车零部件
+新能源 / 三电系统
+电子装配 / 连接器
+冲压 / 焊接 / 机加 / 注塑
+客户投诉 8D 模板
+供应商整改 8D 模板
+内部异常改善 8D 模板
+12. 页面与升级路径设计原则
+12.1 登录后主路径
+首页 → 新建问题 → 一键生成 / 引导分析 → 8D编辑 → 校验提醒 → 导出
+12.2 升级拦截触发点
+升级提示必须与用户动作强相关，不应无差别弹窗。
+典型触发点
+点击专用模板
+点击 Word / Markdown / PPT 导出
+免费 AI 完整报告试用次数用尽
+点击单段重生成
+后续点击附件上传识别
+12.3 升级拦截原则
+前端提示升级理由
+后端统一决定是否放行
+提示内容必须与当前动作直接对应
+13. 阶段性实现边界
+13.1 P0：当前必须做
+用户登录
+用户与订阅表
+套餐配置与配额计数
+问题 CRUD
+信息不足检查
+一键生成
+AI 完整补全
+引导式流程
+逻辑校验
+PDF 导出
+套餐状态与升级提示
+•
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+6.
+7.
+8.
+9.
+10.
+11.
+13
+
+-- 13 of 15 --
+
+支付 checkout + webhook 同步
+Prompt 配置化
+模板配置化
+13.2 P1：验证后再做
+Word / PPT 导出优化
+模板库扩展
+历史案例检索优化
+专业版体验增强
+13.3 P2：付费验证后再做
+附件上传与解析
+5Why / 鱼骨图 / 思维导图 / 数据表
+团队版
+企业配置化能力
+14. 风险与控制
+14.1 主要风险
+过早做重平台，导致开发拖慢
+权限放在前端判断，容易被绕过
+把 success 页面误当支付成功依据
+Prompt 硬编码，后期难维护
+模板做成纯文案差异，失去专业壁垒
+太早接入附件与扩展工具，成本过高
+14.2 控制措施
+所有权限由服务端统一校验
+支付同步只认 webhook
+Prompt 和模板全部配置化
+免费版和专业版差异通过配置控制
+所有复杂能力后置
+先聚焦 8D 主链路与收费验证
+15. 最终落地结论
+15.1 技术路线总结
+8D AI助手当前最优技术方案是：
+Cloudflare Pages + Workers + D1 + 配置化 Prompt / 模板 + 轻订阅权限系统 + webhook 驱动支付同步
+12.
+13.
+14.
+1.
+2.
+3.
+4.
+1.
+2.
+3.
+4.
+1.
+2.
+3.
+4.
+5.
+6.
+1.
+2.
+3.
+4.
+5.
+6.
+14
+
+-- 14 of 15 --
+
+15.2 产品与商业化总结
+当前阶段最重要的不是做大而全，而是：
+把 8D 主链路做专业
+把信息不足判断做准确
+把模板做出差异
+把收费权限做稳
+把支付开通做安全
+15.3 一句话结论
+先用最低复杂度搭出可收费、可验证、可扩展的 8D AI 主链路，把账号、订阅、支付、模板、Prompt 都做成
+可配置的轻系统；把附件解析、扩展工具箱和团队化能力全部后置。
+•
+•
+•
+•
+•
+15
+
+-- 15 of 15 --
+

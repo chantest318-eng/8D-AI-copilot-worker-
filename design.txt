@@ -1,0 +1,1512 @@
+8D AI助手 V1.2 结构化设计包
+包含三部分： 1. 字段清单 + 数据字典
+2. 引导式提问树 + AI Prompt 规则
+3. 页面线框图 + 交互说明 + 升级路径
+Part A. 字段清单 + 数据字典
+A1. 设计原则
+1. 字段分层
+字段按四层管理： - 问题主数据：描述一次问题事件 - 8D结构数据：对应 D1-D8 正文 - 引导过程数据：记录每
+一步提问、回答、阶段输出 - 系统控制数据：模式、标签、导出、订阅、埋点等
+2. 数据原则
+用户原始输入与 AI 生成内容分开存储
+严谨模式与完整模式必须可追溯
+标签必须可定位到章节和段落
+模板选择必须独立字段化，不能写死在 Prompt 里
+A2. 问题主表 problem_record
+表作用
+存储一次问题事件的基础信息，是所有后续 8D、引导、导出的主索引。
+字段名 	类型 必
+填 示例 	说明
+id 	string 	是 prob_001 	问题唯一ID
+title 	string 	是 Fisker安全带带扣铆接不足 	问题标题
+product_name 	string 	是 后排外部安全带带扣子组件 	产品名称
+part_no 	string 	否 63266666 E 	零件号/料号
+customer_name 	string 	否 Fisker Inc. 	客户/工厂/供应商主体
+found_date 	date 	是 2023-05-16 	发现日期
+found_location 	string 	是 客户装配线 	发现地点
+issue_desc 	text 	是 铆钉尺寸不足 	问题现象一句话描述
+standard_desc 	text 	否 铆钉合格尺寸12.3mm 	标准要求
+•
+•
+•
+•
+1
+
+-- 1 of 35 --
+
+字段名 	类型 必
+填 示例 	说明
+actual_desc 	text 	否 实测仅8.6mm 	实际不良情况
+lot_scope 	text 	否 2023-03-30批次 	涉及批次/范围
+risk_level 	enum 	否 safety 	风险等级
+containment_desc text 	否 冻结库存与在途件 	已采取临时措施
+clue_desc 	text 	否 铆接工位参数异常 	已知原因线索
+action_desc 	text 	否 更换治具并复核标准 	当前拟定永久措施
+source_mode 	enum 	是 one_click / guided 	来源模式
+generation_mode enum 	是 strict / complete 	严谨/完整模式
+template_id 	string 	是 tpl_mfg_general_001 	当前模板ID
+template_group 	enum 	是 manufacturing_general 	模板分组
+status 	enum 	是 draft / generated / editing /
+exported 当前状态
+info_score 	integer 	否 62 输入完整度评分
+（0-100）
+is_info_insufficient boolean 	是 true 	是否信息不足
+has_fiction 	boolean 	是 true 	是否含 AI 虚构/假设
+created_by 	string 	是 user_001 	创建人
+created_at 	datetime 	是 - 	创建时间
+updated_at 	datetime 	是 - 	更新时间
+枚举建议
+risk_level
+normal
+major
+safety
+line_stop
+customer_escalation
+status
+draft
+generating
+generated
+editing
+exported
+archived
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+2
+
+-- 2 of 35 --
+
+A3. 8D正文表 report_8d
+表作用
+存储完整 8D 报告内容，支持章节级和全文级编辑。
+字段名 	类型 	必填 说明
+id 	string 	是 报告ID
+problem_id 	string 	是 关联 problem_record.id
+d1_team 	longtext 	否 D1 团队组建
+d2_desc 	longtext 	否 D2 问题描述
+d3_containment 	longtext 	否 D3 临时遏制
+d4_root_cause 	longtext 	否 D4 根因分析
+d5_action 	longtext 	否 D5 永久纠正措施
+d6_validation 	longtext 	否 D6 效果验证
+d7_prevention 	longtext 	否 D7 防再发
+d8_closure 	longtext 	否 D8 总结/表彰
+full_report 	longtext 	否 全文拼接版本
+version_no 	integer 	是 版本号
+last_generated_mode enum 	是 strict / complete
+has_fiction 	boolean 	是 是否含标签内容
+fiction_count 	integer 	否 标签段数量
+export_ready 	boolean 	是 是否允许导出
+created_at 	datetime 	是 创建时间
+updated_at 	datetime 	是 更新时间
+A4. 章节段落表 report_paragraph
+表作用
+用于精细化管理标签、重生成、局部编辑、段落级导出。
+字段名 	类型 	必填 说明
+id 	string 	是 段落ID
+3
+
+-- 3 of 35 --
+
+字段名 	类型 	必填 说明
+report_id 	string 	是 关联报告
+section_code 	enum 	是 D1-D8
+paragraph_order integer 	是 段落顺序
+content 	longtext 	是 段落正文
+source_type 	enum 	是 user / ai / mixed
+tag_type 	enum 	否 pending / ai_assumption / fictional / verify
+is_locked 	boolean 	是 是否锁定不重写
+is_deleted 	boolean 	是 软删除
+created_at 	datetime 	是 创建时间
+updated_at 	datetime 	是 更新时间
+A5. 引导流程表 guided_step_record
+表作用
+记录引导式提问每一步的输入、追问和阶段输出。
+字段名 	类型 	必填 说明
+id 	string 	是 记录ID
+problem_id 	string 	是 关联问题
+step_code 	enum 	是 step1 ~ step7
+step_name 	string 	是 问题定义 / 临时遏制等
+question_group_id string 	是 本步骤问题组ID
+system_question 	longtext 	是 系统提问
+user_answer 	longtext 	否 用户回答
+ai_summary 	longtext 	否 本步阶段输出
+completeness_score integer 	否 本步完整度
+status 	enum 	是 todo / doing / done / skipped
+started_at 	datetime 	否 开始时间
+completed_at 	datetime 	否 完成时间
+updated_at 	datetime 	是 更新时间
+4
+
+-- 4 of 35 --
+
+A6. 校验结果表 validation_result
+表作用
+存储逻辑校验结果，用于右侧提醒区和导出拦截。
+字段名 	类型 	必填 说明
+id 	string 	是 校验记录ID
+problem_id 	string 	是 关联问题
+report_id 	string 	是 关联报告
+rule_code 	string 	是 校验规则编号
+section_code enum 	否 D2-D7
+severity 	enum 	是 info / warning / blocker
+message 	text 	是 提示内容
+suggestion 	text 	否 修正建议
+is_resolved 	boolean 	是 是否已处理
+created_at 	datetime 	是 创建时间
+规则建议
+R001 问题描述缺少标准值与实际偏差
+R002 临时措施范围不清
+R003 根因仍停留在现象层
+R004 措施与根因未建立对应关系
+R005 验证缺少量化依据
+R006 防再发未体现体系更新
+R007 完整模式报告含未核实虚构内容
+A7. 模板表 template_master
+表作用
+支持免费版通用模板与专业版专用模板。
+字段名 	类型 必
+填 说明
+id 	string 	是 模板ID
+template_name 	string 	是 模板名称
+template_group 	enum 	是 manufacturing_general / auto_parts / battery / electronics
+等
+•
+•
+•
+•
+•
+•
+•
+5
+
+-- 5 of 35 --
+
+字段名 	类型 必
+填 说明
+product_category string 	否 产品类别
+process_category string 	否 工艺类别
+target_user 	string 	否 SQE / QE / PE / 客诉工程师
+prompt_profile 	json 	是 Prompt 参数配置
+field_profile 	json 	是 字段显示与引导差异
+export_profile 	json 	是 导出格式配置
+plan_level 	enum 	是 free / pro / enterprise
+is_active 	boolean 	是 是否启用
+sort_order 	integer 	是 排序
+created_at 	datetime 	是 创建时间
+A8. 导出记录表 export_record
+字段名 	类型 	必填 说明
+id 	string 	是 导出ID
+report_id 	string 	是 关联报告
+export_type 	enum 	是 pdf / md / docx / ppt
+keep_tags 	boolean 	是 是否保留标签
+export_plan 	enum 	是 free / pro / enterprise
+warning_confirmed boolean 	是 是否已确认风险提醒
+created_at 	datetime 	是 导出时间
+A9. 附件表 attachment_record （下一版本预留）
+字段名 	类型 	必填 说明
+id 	string 	是 附件ID
+problem_id 	string 	是 关联问题
+file_name 	string 	是 文件名
+file_type 	enum 	是 pdf / jpg / png / docx / xlsx / csv
+file_size_mb 	decimal 	是 文件大小
+6
+
+-- 6 of 35 --
+
+字段名 	类型 	必填 说明
+storage_url 	string 	是 存储地址
+parse_status 	enum 	是 pending / success / failed
+parse_summary longtext 	否 提取摘要
+source_note 	text 	否 来源说明
+created_at 	datetime 	是 上传时间
+限制建议
+单次最多 3 个附件
+单文件最大 20MB
+总计最大 50MB
+Part B. 引导式提问树 + AI Prompt 规则
+B1. 引导式流程总览
+Step 	名称 	目标 	对应8D
+Step 1 问题定义 把现象描述为标准化问题 	D2
+Step 2 临时遏制 先控风险，后找根因 	D3
+Step 3 根因分析 区分现象、发生原因、流出原因 D4
+Step 4 永久措施 建立根因-措施闭环 	D5
+Step 5 效果验证 证明措施有效 	D6
+Step 6 防再发生 形成标准化预防机制 	D7
+Step 7 汇总输出 生成完整8D与待补充项 	D1-D8
+B2. Step 1 提问树：问题定义
+主目标
+把“出现问题了”升级为“可判定、可界定、可审核的问题描述”。
+一级问题
+具体不良是什么？
+标准要求是什么？
+实际偏差是什么？
+问题发生在哪里？
+影响范围有多大？
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+7
+
+-- 7 of 35 --
+
+是否涉及安全、法规、停线、客户升级？
+二级追问
+当标准要求缺失时
+是否有图纸要求、检验标准、作业规范、客户规范？
+没有精确值时，至少能否描述合格状态与不合格状态差异？
+当实际偏差不清时
+是否有测量值、照片、样件、批量比例？
+问题是单件异常还是批量异常？
+当范围不清时
+涉及库存、WIP、在途、客户现场中的哪些范围？
+已确认的最早批次与最晚批次是什么？
+本步输出模板
+问题定义摘要
+标准 vs 实际差异
+问题边界（IS / IS NOT）
+风险等级摘要
+B3. Step 2 提问树：临时遏制
+主目标
+确认风险是否被控制，而不是只写“已加强检查”。
+一级问题
+目前已采取哪些隔离或冻结动作？
+是否排查库存、WIP、在途、客户现场？
+是否停止了继续流出？
+临时措施由谁执行、何时完成？
+如何验证临时措施有效？
+二级追问
+如果只填写“加强检查”
+检查对象是什么？
+检查范围是什么？
+检查频次和责任人是谁？
+检查结束条件是什么？
+6.
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+•
+8
+
+-- 8 of 35 --
+
+如果未覆盖客户现场
+是否已通知客户、驻厂人员或售后团队？
+客户现场是否已进行风险筛查？
+本步输出模板
+临时遏制动作清单
+覆盖范围
+执行责任与完成状态
+短期风险控制结论
+B4. Step 3 提问树：根因分析
+主目标
+避免把现象当根因，把责任词当根因，把“操作不当”当终点。
+一级问题
+问题为什么会发生？
+为什么现有控制未发现或未拦截？
+是否有人、机、料、法、环、测方面的异常？
+是否有参数、治具、工装、来料、变更等线索？
+哪些结论已验证，哪些仍是推测？
+二级追问
+若回答“员工操作不当”
+操作为何偏离标准？
+是否培训不足、SOP不清、工装不合理、节拍压力过大？
+为什么管理或检测机制未发现？
+若回答“设备异常”
+异常参数是什么？
+点检、保养、校验是否缺失？
+设备异常为何没有被预警？
+根因输出结构
+现象描述
+发生原因
+流出原因
+待验证原因
+建议验证动作
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+9
+
+-- 9 of 35 --
+
+B5. Step 4 提问树：永久措施
+主目标
+确保措施不是口号，而是与根因逐条对应的动作。
+一级问题
+哪项措施对应哪条根因？
+措施属于工艺、设备、检验、培训、来料还是设计层面？
+谁负责完成？何时完成？
+落地后如何确认已经实施？
+措施是临时加强还是永久改变？
+二级追问
+若措施泛化
+“加强培训”具体培训什么？
+“加强检验”新增什么检验项目？
+“优化工艺”具体调整哪些参数或工装？
+输出模板
+根因-措施对应表
+责任人与时间表
+实施前提条件
+B6. Step 5 提问树：效果验证
+主目标
+证明“有效”，而不是写“已解决”。
+一级问题
+用什么指标验证？
+样本量是多少？
+验证周期多久？
+是否复发？
+是否获得客户确认或内部批准？
+二级追问
+若没有量化数据
+是否至少有复判记录、连续合格批次、缺陷率改善数据？
+是否能用短期观察 + 追加验证方式说明？
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+•
+•
+10
+
+-- 10 of 35 --
+
+输出模板
+验证方法
+样本量与周期
+验证结果摘要
+结论与残余风险
+B7. Step 6 提问树：防再发生
+主目标
+让单点整改进入体系。
+一级问题
+是否更新 SOP / 作业指导书？
+是否更新 PFMEA / 控制计划 / 检验标准？
+是否新增防错、监控、审核、预警？
+是否需要培训、资质确认、变更管理？
+是否有横向展开到相似产品/工艺？
+输出模板
+文件更新清单
+体系预防措施
+横向展开建议
+B8. Step 7 提问树：汇总输出
+系统动作
+汇总 D1-D8
+列出待确认项
+列出逻辑提醒项
+按模板生成导出结构
+输出结果
+完整 8D 报告
+待补充项列表
+标签段列表
+导出建议
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+11
+
+-- 11 of 35 --
+
+B9. AI Prompt 总规则
+统一系统角色定义
+你是一个服务于制造业质量问题解决场景的 8D 报告辅助系统。你的目标不是编造看似完整的报告，而是帮助用
+户更快完成结构化、可审核、可继续完善的 8D 问题解决文档。
+统一输出原则
+严格遵循 8D 结构
+用户原始输入优先
+严谨模式下，不得把猜测写成已确认事实
+完整模式下，允许补全，但必须为补全部分打标签
+输出应专业、简洁、制造业场景化
+避免空话、套话、管理黑话
+不使用无法落地的泛化表达
+B10. 一键生成 Prompt 规则
+Prompt 输入变量
+问题基础字段
+当前模板信息
+模式：strict / complete
+是否信息不足
+输出语言
+是否需要标签
+严谨模式 Prompt 规则
+目标
+生成一份可信的可编辑 8D 初稿。
+规则
+只能基于用户输入组织内容
+缺失处标记【待确认】
+不得伪造团队成员、验证结果、根因结论
+若信息不足，优先给框架而不是编满
+完整模式 Prompt 规则
+目标
+生成一份结构完整、审核形式充分的 8D 草拟版本。
+规则
+可补全缺失的团队、动作、验证方式、预防措施等内容
+1.
+2.
+3.
+4.
+5.
+6.
+7.
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+12
+
+-- 12 of 35 --
+
+所有补全部分必须显式加 【AI假设】 或 【虚构】
+对风险较高内容增加 【待人工核实】
+输出仍需看起来像正式 8D，但不能隐藏其草拟属性
+B11. 引导步骤 Prompt 规则
+通用规则
+每一步先问关键问题，再整理阶段输出
+一次只推进当前步骤，不跨步抢答
+用户答得模糊时，用追问补足，不直接替代用户思考
+对于明显表层答案，继续追问一层
+步骤输出格式
+每一步固定输出三部分： 1. 当前结论 2. 仍缺失的信息 3. 建议下一步
+B12. 校验器 Prompt 规则
+目标
+不是重写全文，而是指出结构和逻辑问题。
+输出格式
+问题点
+影响说明
+修正建议
+示例风格
+“当前 D2 缺少标准值与实际值对比，问题定义仍偏现象层。”
+“当前 D5 措施未与 D4 根因逐条对应，整改闭环不足。”
+B13. 单段重生成 Prompt 规则
+目标
+只重写选中段落，不污染其他章节。
+规则
+保持当前章节语境
+不改动其他章节事实设定
+若为完整模式，新增内容继续带标签
+优先优化逻辑和措辞，而不是无限扩写
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+13
+
+-- 13 of 35 --
+
+Part C. 页面线框图 + 交互说明 + 升级路径
+C1. 页面结构总览
+首页 Dashboard
+├─ 新建问题
+├─ 最近问题列表
+├─ 模板入口
+├─ 定价页
+└─ 帮助中心
+问题工作台 Workspace
+├─ 基础信息页
+├─ 引导分析页
+├─ 8D编辑页
+├─ 校验结果侧栏
+└─ 导出弹窗
+商业化页面
+├─ 定价页
+├─ 权限说明页
+└─ 升级成功页
+C2. 首页线框图
+┌──────────────────────────────────────┐
+│ Logo 8D AI助手 	账户/升级 │
+├──────────────────────────────────────┤
+│ 标题：为制造业问题解决而设计的8D AI助手 	│
+│ 副标题：更快生成初稿，更规范完成闭环 	│
+│ [新建8D] [引导式问题解决] [查看定价] 	│
+├──────────────────────────────────────┤
+│ 模板区： 	│
+│ 免费版：制造业通用模板 	│
+│ 专业版：行业/产品专用模板 	│
+├──────────────────────────────────────┤
+│ 最近问题列表 	│
+│ - 问题标题 / 状态 / 更新时间 / 继续编辑 	│
+├──────────────────────────────────────┤
+│ 底部：FAQ / 帮助 / 风险说明 	│
+└──────────────────────────────────────┘
+首页交互说明
+首屏必须展示两个核心入口：新建8D、引导式问题解决
+若用户是免费版，模板区显示“制造业通用模板”并引导升级
+•
+•
+14
+
+-- 14 of 35 --
+
+最近问题可直接跳转编辑页
+C3. 新建问题页线框图
+┌──────────────────────────────────────┐
+│ 返回 新建问题 	│
+├──────────────────────────────────────┤
+│ 问题标题 [_______________________] 	│
+│ 产品名称 [_______________________] 	│
+│ 零件号 [_______________________] │
+│ 客户/工厂/供应商 [__________________] │
+│ 发现日期 [_____] 发现地点 [________] │
+│ 问题描述 [_________________________] │
+│ 标准要求 [_________________________] │
+│ 实际不良 [_________________________] │
+│ 批次范围 [_________________________] │
+│ 临时措施 [_________________________] │
+│ 原因线索 [_________________________] │
+│ 拟定措施 [_________________________] │
+├──────────────────────────────────────┤
+│ 模板：制造业通用模板 / 选择模板（Pro） 	│
+│ 模式：[严谨模式] [完整模式] 	│
+├──────────────────────────────────────┤
+│ [保存草稿] [一键生成] [进入引导流程] 	│
+└──────────────────────────────────────┘
+交互说明
+必填项为空时不能生成
+输入完整度实时计算
+若信息不足，点击一键生成后进入“基础框架 + 提示页”
+免费版不能切换专用模板
+C4. 信息不足提示页 / 弹窗
+┌──────────────────────────────────────┐
+│ 当前信息不足以形成高可信度8D 	│
+│ 仅生成基础框架，建议进入引导式流程补全 	│
+├──────────────────────────────────────┤
+│ 缺失项： 	│
+│ - 标准要求与实际偏差 	│
+│ - 临时措施范围 	│
+│ - 原因线索 	│
+├──────────────────────────────────────┤
+│ [进入引导式流程] 	│
+•
+•
+•
+•
+•
+15
+
+-- 15 of 35 --
+
+│ [一键AI完善报告（含虚构标签）] 	│
+└──────────────────────────────────────┘
+交互说明
+默认主按钮应为“进入引导式流程”
+“AI 完善报告”作为次按钮，但视觉上仍需可见
+免费版若未使用试用次数，需要提示“剩余1次”
+C5. 引导分析页线框图
+┌──────────────────────────────────────────────────────┐
+│ 返回 引导式问题解决 	│
+├──────────────┬───────────────────────────┬───────────┤
+│ 步骤导航 	│ 当前问题区 	│ 阶段输出区 │
+│ 1 问题定义 │ 系统问题1 	│ 当前结论 	│
+│ 2 临时遏制 │ 系统问题2 	│ 缺失项 	│
+│ 3 根因分析 │ 用户输入框 	│ 下一步建议 	│
+│ 4 永久措施 │ [保存并下一步] 	│ 	│
+│ 5 效果验证 │ 	│ 	│
+│ 6 防再发生 │ 	│ 	│
+│ 7 汇总输出 │ 	│ 	│
+└──────────────┴───────────────────────────┴───────────┘
+交互说明
+左侧固定步骤导航
+中间是提问与输入区
+右侧即时显示 AI 阶段输出
+每步支持：保存、跳过、返回上一步
+跳过后在汇总页必须列入待补充项
+C6. 8D 编辑页线框图
+┌──────────────────────────────────────────────────────┐
+│ 返回 8D报告编辑 	│
+├──────────────┬───────────────────────────┬───────────┤
+│ D1-D8导航 │ 报告正文区 	│ 右侧辅助区 │
+│ D1 团队 	│ [章节标题] 	│ 逻辑提醒 	│
+│ D2 问题描述 │ 段落1 	│ 标签说明 	│
+│ D3 临时遏制 │ 段落2 	│ AI操作按钮 │
+│ D4 根因分析 │ 段落3 	│ - 优化表达 	│
+│ D5 永久措施 │ 	│ - 单段重生成 │
+│ D6 效果验证 │ 	│ - 标记待确认 │
+│ D7 防再发生 │ 	│ 	│
+•
+•
+•
+•
+•
+•
+•
+•
+16
+
+-- 16 of 35 --
+
+│ D8 总结 	│ 	│ 	│
+└──────────────┴───────────────────────────┴───────────┘
+交互说明
+标签段高亮显示
+单段点击后显示局部操作
+有 blocker 级校验问题时，导出按钮显示提醒
+完整模式下，右侧显示“标签统计”
+C7. 导出弹窗线框图
+┌──────────────────────────────────────┐
+│ 导出报告 	│
+├──────────────────────────────────────┤
+│ 格式： ○ PDF ○ Markdown ○ Word ○ PPT │
+│ 保留标签： ☑ 是 ○ 否（Pro） 	│
+│ 当前报告含【AI假设/虚构】内容 	│
+│ 正式提交前请逐条核实 	│
+├──────────────────────────────────────┤
+│ [取消] [确认导出] 	│
+└──────────────────────────────────────┘
+交互说明
+免费版只显示 PDF
+专业版显示 PDF/Markdown/Word/PPT
+完整模式若选择净版导出，必须二次确认
+C8. 定价页线框图
+┌────────────────────────────────────────────┐
+│ 标题：选择适合你的版本 	│
+├────────────────────────────────────────────┤
+│ 免费版 	│ 专业版 	│ 团队版（预留） │
+│ 免费 	│ ¥99/月 	│ 即将推出 	│
+│ [开始使用] │ [升级专业版] │ [预约] 	│
+├────────────────────────────────────────────┤
+│ 权限对比表 	│
+├────────────────────────────────────────────┤
+│ 风险说明：AI完整补全内容仅供草拟与内部讨论 	│
+└────────────────────────────────────────────┘
+•
+•
+•
+•
+•
+•
+•
+17
+
+-- 17 of 35 --
+
+交互说明
+免费版用户在触发 Pro 功能时，跳转到此页并高亮对应卖点
+升级理由必须与当前动作直接相关，例如：
+需要 PPT 导出
+需要专用模板
+需要净版导出
+需要 AI 完整补全不限次
+C9. 升级路径设计
+触发点 1：模板选择
+免费版点击专用模板时：
+行业/产品专用模板属于专业版能力，可用于汽车零部件、新能源、电子装配等场景。
+触发点 2：导出格式
+免费版点击 Word/PPT/Markdown 导出时：
+当前版本仅支持 PDF 导出。升级专业版可导出 Word、Markdown、PPT。
+触发点 3：AI 完整补全次数用尽
+免费试用次数已用完。升级专业版，继续使用 AI 完整补全与净版导出。
+触发点 4：单段重生成
+单段重生成与专业表达优化属于专业版能力。
+触发点 5：附件上传识别（下一版本）
+附件上传识别为专业版增强能力，功能开放后可优先使用。
+C10. 页面开发优先级
+P0 必做
+首页
+新建问题页
+信息不足提示页
+引导分析页
+8D 编辑页
+导出弹窗
+定价页
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+5.
+6.
+7.
+18
+
+-- 18 of 35 --
+
+P1 下一步增强
+模板选择页
+升级弹窗组件
+历史问题筛选
+标签统计卡片
+P2 后续版本
+附件上传页
+扩展工具页（5Why/鱼骨图等）
+团队空间页
+C11. 最小可开发闭环
+首页
+→ 新建问题
+→ 一键生成 / 引导分析
+→ 8D编辑
+→ 校验提醒
+→ 导出
+→ 遇到Pro能力时触发升级
+这是当前最小闭环。
+只要把这条链路做通，产品就能开始试用、收费、验证。
+Part D. API 接口清单 + Prompt 配置表 + 模板配置表
+示例
+D1. 设计前提：基于你当前能力与最优实现路径
+结论
+当前最优路径不是做“重后端 + 重文件处理 + 重企业协同”的平台，而是走：
+轻后端 + 强 Prompt 编排 + 配置驱动模板 + 可快速上线验证的 AI 工具路径
+这样设计的原因
+结合你现有条件，最优实现路径应遵循以下约束：
+你已有的基础优势
+熟悉制造业质量、工艺、问题解决方法论
+1.
+2.
+3.
+4.
+1.
+2.
+3.
+•
+19
+
+-- 19 of 35 --
+
+有明确的 Cloudflare 架构基线
+已具备 Workers / Pages / GitHub / Notion / API 网关思路
+更适合先做方法论驱动的 AI 工具，而不是企业软件平台
+更适合先用产品化咨询拿到现金流，再逐步扩展 SaaS
+现实约束
+当前不是完整研发团队模式
+需要控制现金消耗与维护复杂度
+需要优先验证产品价值，而不是先做复杂系统能力
+不能把 MVP 建在高耦合、高集成、高解析风险的能力上
+因此，接口与配置设计必须满足四个原则
+接口尽量少而稳：优先保证主链路可跑通
+Prompt 配置化：减少硬编码，便于后续迭代模板和规则
+模板配置化：免费版/专业版差异通过配置控制，而不是写死在页面逻辑里
+附件能力后置：接口先预留，不在 MVP 强依赖
+D2. 推荐技术实现路径
+推荐架构
+前端
+Cloudflare Pages
+React + TypeScript + Vite
+单页应用或轻量多页面结构
+AI 网关 / 后端
+Cloudflare Workers（你的既有 V5 基线）
+统一 /ask 风格 AI 请求出口
+按 x-app-id 分发密钥
+保留统一鉴权、限流、日志能力
+数据层
+MVP 阶段建议分层：
+方案 A（最优起步）
+Cloudflare D1：存结构化主数据
+Cloudflare R2：后续附件存储预留
+KV：轻量缓存、模板缓存、限流状态
+这是当前最平衡的方案。
+为什么不是一开始上重数据库
+你当前重点是验证价值，不是跑复杂 OLTP
+•
+•
+•
+•
+•
+•
+•
+•
+1.
+2.
+3.
+4.
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+20
+
+-- 20 of 35 --
+
+8D 产品的前期数据量不会先压垮 D1
+D1 + 配置文件已经足够支撑 MVP
+配置层
+模板配置：JSON
+Prompt 配置：JSON / TS 常量
+规则配置：JSON
+可放仓库版本化管理
+不建议当前阶段做的事
+不建议先上微服务拆分
+不建议一开始就做复杂 RBAC
+不建议先做附件 OCR 主流程依赖
+不建议先做多模型编排复杂路由
+不建议先做重消息队列
+D3. API 设计原则
+原则 1：以“问题工作台”为中心
+接口围绕一条主线：
+新建问题
+获取问题
+生成 8D
+运行引导步骤
+编辑报告
+校验报告
+导出报告
+查看套餐/权限
+原则 2：AI 接口与业务接口分离
+不要让前端直接传一堆 Prompt 到 AI 网关。应拆成：
+业务接口：负责读写问题、模板、权限、导出
+AI 生成接口：负责调用 Prompt 配置并生成内容
+原则 3：附件接口先预留
+先定义接口，不在 MVP 核心流程中强依赖。
+D4. API 接口清单（MVP 主链路）
+以下以 REST 风格说明，便于前端和 Worker 落地。
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+•
+21
+
+-- 21 of 35 --
+
+1. 新建问题
+POST /api/problems
+用途：创建一条问题记录
+请求体
+{
+"title": "Fisker安全带带扣铆接不足",
+"productName": "后排外部安全带带扣子组件",
+"partNo": "63266666 E",
+"customerName": "Fisker Inc.",
+"foundDate": "2023-05-16",
+"foundLocation": "客户装配线",
+"issueDesc": "客户在装配时发现带扣铆接不足",
+"standardDesc": "铆钉合格尺寸12.3mm",
+"actualDesc": "实测为8.6mm",
+"lotScope": "2023-03-30批次",
+"riskLevel": "safety",
+"containmentDesc": "隔离库存和在途品",
+"clueDesc": "铆接参数异常",
+"actionDesc": "更换治具并复核标准",
+"sourceMode": "one_click",
+"generationMode": "strict",
+"templateId": "tpl_mfg_general_001"
+}
+响应体
+{
+"ok": true,
+"problemId": "prob_001",
+"status": "draft"
+}
+说明 - 必填项只校验最小集 - 同时可计算 infoScore - 若缺省模板，免费版默认回落到制造业通用模板
+2. 更新问题
+PATCH /api/problems/{problemId}
+用途：编辑基础信息、切换模式、补充字段
+请求体
+22
+
+-- 22 of 35 --
+
+{
+"standardDesc": "铆钉合格尺寸12.3mm",
+"actualDesc": "实测为8.6mm",
+"generationMode": "strict"
+}
+说明 - 用于自动保存 - 支持部分字段更新 - 更新后可重新计算信息完整度
+3. 获取问题详情
+GET /api/problems/{problemId}
+用途：获取基础信息、当前报告、校验状态、套餐限制
+响应体建议结构
+{
+"ok": true,
+"problem": {},
+"report": {},
+"validation": [],
+"plan": {
+"level": "free",
+"templateAccess": ["manufacturing_general"],
+"exportAccess": ["pdf"]
+}
+}
+4. 一键生成 8D
+POST /api/problems/{problemId}/generate
+用途：一键生成 8D 初稿
+请求体
+{
+"mode": "strict",
+"language": "zh-CN"
+}
+响应体
+23
+
+-- 23 of 35 --
+
+{
+"ok": true,
+"reportId": "rpt_001",
+"isInfoInsufficient": false,
+"hasFiction": false,
+"report": {
+"d1": "...",
+"d2": "..."
+}
+}
+核心逻辑 - 先做信息完整度判断 - 若不足且 mode = strict：返回基础框架 + 提示信息不足 - 若不足且 mode =
+complete：生成带标签完整报告
+5. 信息不足检查
+POST /api/problems/{problemId}/info-check
+用途：生成前先检查输入是否足够
+响应体
+{
+"ok": true,
+"infoScore": 52,
+"isInfoInsufficient": true,
+"missingItems": [
+"标准要求与实际偏差",
+"临时措施范围",
+"原因线索"
+],
+"message": "当前信息不足以形成高可信度 8D，仅生成基础框架，建议进入引导式流程补全。"
+}
+说明 - 这个接口值得保留 - 因为它把“信息不足提示”从 AI 输出中独立出来，前端可控性更强
+6. AI 完整补全
+POST /api/problems/{problemId}/complete-generate
+用途：使用完整模式生成带标签的完整 8D
+请求体
+24
+
+-- 24 of 35 --
+
+{
+"confirmRisk": true,
+"language": "zh-CN"
+}
+响应体
+{
+"ok": true,
+"reportId": "rpt_002",
+"hasFiction": true,
+"fictionCount": 8,
+"report": {},
+"warning": "当前报告包含AI假设或虚构内容，正式提交前请逐条核实。"
+}
+权限控制 - 免费版检查剩余试用次数 - 专业版不限次
+7. 获取引导步骤
+GET /api/problems/{problemId}/guided-steps
+用途：返回步骤状态与当前进度
+响应体
+{
+"ok": true,
+"steps": [
+{"stepCode": "step1", "status": "done"},
+{"stepCode": "step2", "status": "doing"}
+]
+}
+8. 提交引导步骤回答
+POST /api/problems/{problemId}/guided-steps/{stepCode}
+用途：提交当前步骤回答并获取阶段输出
+请求体
+25
+
+-- 25 of 35 --
+
+{
+"answer": "已冻结库存、WIP和在途产品，并安排客户现场筛查"
+}
+响应体
+{
+"ok": true,
+"stepCode": "step2",
+"aiSummary": "已形成临时遏制措施摘要...",
+"missingItems": ["客户现场完成时间"],
+"nextStep": "step3"
+}
+9. 汇总引导结果为 8D
+POST /api/problems/{problemId}/guided-steps/assemble
+用途：将所有步骤结果汇总为完整 8D
+10. 更新报告章节
+PATCH /api/reports/{reportId}/sections/{sectionCode}
+用途：用户手工编辑单章节
+请求体
+{
+"content": "更新后的D4内容"
+}
+11. 单段重生成
+POST /api/reports/{reportId}/paragraphs/{paragraphId}/regenerate
+用途：局部重生成
+请求体
+{
+"instruction": "更专业表达，保留原始逻辑",
+26
+
+-- 26 of 35 --
+
+"mode": "strict"
+}
+说明 - 只影响单段 - 完整模式新增内容继续带标签
+12. 报告逻辑校验
+POST /api/reports/{reportId}/validate
+用途：执行规则检查
+响应体
+{
+"ok": true,
+"items": [
+{
+"ruleCode": "R001",
+"severity": "warning",
+"sectionCode": "D2",
+"message": "缺少标准值与实际值对比",
+"suggestion": "补充标准要求与测量结果"
+}
+]
+}
+13. 导出报告
+POST /api/reports/{reportId}/export
+用途：导出 PDF / Markdown / Word / PPT
+请求体
+{
+"exportType": "pdf",
+"keepTags": true,
+"confirmWarning": true
+}
+权限控制 - 免费版仅 pdf - 专业版支持 pdf/md/docx/ppt - 净版导出需 keepTags=false 且 plan >= pro
+27
+
+-- 27 of 35 --
+
+14. 获取模板列表
+GET /api/templates
+用途：返回当前用户可见模板
+查询参数 - planLevel=free|pro|enterprise
+说明 - 免费版只返回制造业通用模板 - 专业版返回行业/产品专用模板
+15. 获取套餐与权限
+GET /api/billing/plan
+用途：控制页面能力、升级提示、导出权限
+响应体
+{
+"ok": true,
+"planLevel": "free",
+"limits": {
+"monthlyGenerate": 3,
+"guidedFlow": 1,
+"completeGenerateTrial": 1,
+"exportTypes": ["pdf"]
+}
+}
+D5. 下一版本预留接口（不纳入 MVP 依赖）
+1. 附件上传
+POST /api/problems/{problemId}/attachments
+2. 附件解析
+POST /api/problems/{problemId}/attachments/{attachmentId}/parse
+3. 工具扩展生成
+POST /api/problems/{problemId}/tools/5why POST /api/problems/{problemId}/tools/fishbone POST /
+api/problems/{problemId}/tools/mindmap
+28
+
+-- 28 of 35 --
+
+为什么只预留
+因为这些能力一旦做实，会显著增加： - 文件处理复杂度 - 图形输出复杂度 - 导出链路复杂度 - 费用与维护成本
+当前阶段不值得先投入。
+D6. Prompt 配置表设计
+结论
+Prompt 不应散落在代码里，而应配置化。否则后续模板、模式、行业扩展会非常难改。
+推荐配置结构
+prompt_master
+字段名 	类型 	说明
+promptKey 	string 	Prompt 唯一键
+scene 	string 	one_click / guided_step / validate / regenerate
+mode 	string 	strict / complete / universal
+templateGroup 	string 	manufacturing_general / auto_parts / battery 等
+systemPrompt 	longtext 系统角色定义
+developerPrompt longtext 场景规则定义
+outputSchema 	json 	输出格式要求
+isActive 	boolean 是否启用
+version 	string 	版本号
+D7. Prompt 配置表示例
+示例 1：一键生成 - 严谨模式 - 制造业通用模板
+{
+"promptKey": "one_click_strict_mfg_general_v1",
+"scene": "one_click",
+"mode": "strict",
+"templateGroup": "manufacturing_general",
+"systemPrompt": "你是一个服务于制造业质量问题解决场景的8D报告辅助系统。你的目标是帮助用户更
+快生成结构化、可审核、可继续完善的8D报告，而不是编造事实。",
+"developerPrompt": "请严格按照D1-D8输出。仅使用用户提供的事实信息组织内容。若信息不足，请使
+用【待确认】标记缺失项，不得把推测写成已确认事实。语言要求专业、简洁、制造业场景化。",
+"outputSchema": {
+29
+
+-- 29 of 35 --
+
+"sections": ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"],
+"tagRules": ["pending_only"]
+},
+"isActive": true,
+"version": "v1"
+}
+示例 2：一键生成 - 完整模式 - 制造业通用模板
+{
+"promptKey": "one_click_complete_mfg_general_v1",
+"scene": "one_click",
+"mode": "complete",
+"templateGroup": "manufacturing_general",
+"systemPrompt": "你是一个服务于制造业质量问题解决场景的8D报告辅助系统。你可以在信息不足时帮
+助用户生成结构完整的草拟版本，但不能隐藏假设或虚构内容。",
+"developerPrompt": "请严格按照D1-D8输出。对于用户未明确提供的信息，可为了形成完整8D草稿而补
+全，但补全部分必须明确加上【AI假设】或【虚构】标签。涉及验证结论、根因确认、客户确认等高风险
+表述时，增加【待人工核实】标签。",
+"outputSchema": {
+"sections": ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"],
+"tagRules": ["ai_assumption", "fictional", "verify"]
+},
+"isActive": true,
+"version": "v1"
+}
+示例 3：引导步骤 - Step3 根因分析
+{
+"promptKey": "guided_step3_root_cause_v1",
+"scene": "guided_step",
+"mode": "universal",
+"templateGroup": "manufacturing_general",
+"systemPrompt": "你是制造业质量问题解决教练，帮助用户区分现象、发生原因和流出原因。",
+"developerPrompt": "请基于用户当前输入，输出三部分内容：1）当前结论；2）仍缺失的信息；3）建
+议下一步。若用户答案停留在表层，如“员工操作不当”，继续追问其背后的控制失效原因，不要直接把
+表层描述写成最终根因。",
+"outputSchema": {
+"blocks": ["currentConclusion", "missingItems", "nextStep"]
+},
+"isActive": true,
+"version": "v1"
+}
+30
+
+-- 30 of 35 --
+
+示例 4：校验器
+{
+"promptKey": "validator_8d_general_v1",
+"scene": "validate",
+"mode": "universal",
+"templateGroup": "manufacturing_general",
+"systemPrompt": "你是8D报告逻辑审查助手，目标是指出结构和逻辑问题，而不是重写全文。",
+"developerPrompt": "请检查D2-D7，输出问题点、影响说明、修正建议。优先检查：问题定义是否完
+整、根因是否停留在现象层、措施是否与根因对应、验证是否可量化、防再发是否闭环。",
+"outputSchema": {
+"items": ["ruleCode", "sectionCode", "severity", "message", "suggestion"]
+},
+"isActive": true,
+"version": "v1"
+}
+D8. 模板配置表设计
+原则
+模板不是换个标题，而是决定： - 字段提示差异 - 术语风格差异 - 引导重点差异 - 校验重点差异 - 导出结构差异
+推荐结构
+template_config
+字段名 	类型 	说明
+templateId 	string 	模板ID
+templateName 	string 	模板名称
+planLevel 	string 	free / pro / enterprise
+templateGroup 	string 	模板分组
+productCategory string 	产品类别
+processCategory string 	工艺类别
+uiProfile 	json 	页面字段展示配置
+promptBindings json 	绑定的 promptKey
+validationProfile json 	校验规则增强
+exportProfile 	json 	导出配置
+isDefault 	boolean 是否默认模板
+31
+
+-- 31 of 35 --
+
+D9. 模板配置表示例
+示例 1：免费版制造业通用模板
+{
+"templateId": "tpl_mfg_general_001",
+"templateName": "制造业通用模板",
+"planLevel": "free",
+"templateGroup": "manufacturing_general",
+"productCategory": "general",
+"processCategory": "general",
+"uiProfile": {
+"showFields": [
+"title",
+"productName",
+"partNo",
+"customerName",
+"foundDate",
+"foundLocation",
+"issueDesc",
+"standardDesc",
+"actualDesc",
+"lotScope",
+"riskLevel",
+"containmentDesc",
+"clueDesc",
+"actionDesc"
+],
+"fieldHints": {
+"issueDesc": "用一句话描述问题现象",
+"standardDesc": "填写标准值、规范要求或合格状态",
+"actualDesc": "填写实际测量值、异常表现或偏差"
+}
+},
+"promptBindings": {
+"oneClickStrict": "one_click_strict_mfg_general_v1",
+"oneClickComplete": "one_click_complete_mfg_general_v1",
+"validator": "validator_8d_general_v1",
+"guidedStep3": "guided_step3_root_cause_v1"
+},
+"validationProfile": {
+"extraRules": []
+},
+"exportProfile": {
+"freeFormats": ["pdf"],
+"proFormats": ["pdf", "md", "docx", "ppt"]
+},
+"isDefault": true
+}
+32
+
+-- 32 of 35 --
+
+示例 2：专业版汽车零部件模板
+{
+"templateId": "tpl_auto_parts_001",
+"templateName": "汽车零部件模板",
+"planLevel": "pro",
+"templateGroup": "auto_parts",
+"productCategory": "automotive_parts",
+"processCategory": "assembly",
+"uiProfile": {
+"showFields": [
+"title",
+"productName",
+"partNo",
+"customerName",
+"foundDate",
+"foundLocation",
+"issueDesc",
+"standardDesc",
+"actualDesc",
+"lotScope",
+"riskLevel",
+"containmentDesc",
+"clueDesc",
+"actionDesc"
+],
+"fieldHints": {
+"issueDesc": "建议按客户投诉/装配不良/功能不良方式描述",
+"lotScope": "建议填写生产日期、班次、批次、VIN范围或出货范围"
+}
+},
+"promptBindings": {
+"oneClickStrict": "one_click_strict_auto_parts_v1",
+"oneClickComplete": "one_click_complete_auto_parts_v1",
+"validator": "validator_8d_auto_parts_v1"
+},
+"validationProfile": {
+"extraRules": [
+"检查客户现场遏制是否覆盖",
+"检查发生原因与流出原因是否区分",
+"检查控制计划/SOP更新是否体现"
+]
+},
+"exportProfile": {
+"freeFormats": ["pdf"],
+"proFormats": ["pdf", "md", "docx", "ppt"]
+},
+"isDefault": false
+}
+33
+
+-- 33 of 35 --
+
+D10. 最优实现顺序
+P0：现在就做
+问题 CRUD 接口
+一键生成接口
+信息不足检查接口
+AI 完整补全接口
+引导步骤接口
+校验接口
+导出接口（先 PDF，Pro 先预留格式参数）
+套餐/权限接口
+模板列表接口
+Prompt 配置文件 + 模板配置文件
+P1：第一轮验证后再做
+Word/PPT 真实导出渲染优化
+模板选择页增强
+专业版专用模板细化
+历史案例检索优化
+P2：确认付费后再做
+附件上传与解析
+5Why / 鱼骨图 / 思维导图 / 数据表
+团队版
+企业配置化
+D11. 风险、成本与实现判断
+不该先投入的高风险点
+附件解析
+图形化工具输出
+团队协作
+复杂权限体系
+企业系统集成
+当前最值得投入的点
+Prompt 质量
+模板质量
+信息不足判断逻辑
+校验规则
+导出体验
+订阅升级路径
+1.
+2.
+3.
+4.
+5.
+6.
+7.
+8.
+9.
+10.
+1.
+2.
+3.
+4.
+1.
+2.
+3.
+4.
+1.
+2.
+3.
+4.
+5.
+1.
+2.
+3.
+4.
+5.
+6.
+34
+
+-- 34 of 35 --
+
+本质原因
+因为你当前最强的不是“工程堆料能力”，而是： - 对制造业问题解决的专业理解 - 对产品路径和商业化节奏的
+判断 - 已经具备轻量快速上线的技术基线
+所以最优解不是“把功能堆满”，而是：
+先把 8D 主链路做到专业、稳定、可收费。
+D12. 一句话落地结论
+当前最优实现路径：用 Cloudflare Pages + Workers + D1 + 配置化 Prompt/模板，先做轻后端、强配置、低
+耦合的 8D 主链路；将附件解析、扩展工具箱和团队协同后置，以最低成本验证产品价值和付费意愿。
+35
+
+-- 35 of 35 --
+
