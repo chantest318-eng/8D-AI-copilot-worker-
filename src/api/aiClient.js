@@ -720,7 +720,8 @@ export const problemApi = {
   async getGuidedSteps({ problemId, locale = 'zh' }) {
     const resolvedProblemId = defaultProblemId(problemId);
     if (shouldUseRemoteApi('getGuidedSteps')) {
-      return request(apiRoutes.getGuidedSteps(resolvedProblemId), { method: 'GET' });
+      const query = new URLSearchParams({ locale }).toString();
+      return request(`${apiRoutes.getGuidedSteps(resolvedProblemId)}?${query}`, { method: 'GET' });
     }
 
     return {
