@@ -158,7 +158,7 @@ export function ReportSummaryCard({ issue, locale = 'zh', keepTags = true }) {
       </div>
       {report.missingInformation.length ? (
         <div className='report-missing-panel'>
-          <strong>{locale === 'en' ? 'Missing Information' : '缂哄け淇℃伅娓呭崟'}</strong>
+          <strong>{locale === 'en' ? 'Missing Information' : '缺失信息清单'}</strong>
           <div className='plain-list top-gap'>
             {report.missingInformation.map((item) => <div className='helper-inline' key={item}>{item}</div>)}
           </div>

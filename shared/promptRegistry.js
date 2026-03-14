@@ -81,6 +81,76 @@ const GUIDED_TASKS = {
   },
 };
 
+function getProblemTypeHint(basic = {}, locale = 'zh') {
+  const zh = normalizeLocale(locale) === 'zh';
+  const seed = [
+    basic?.templateGroup,
+    basic?.title,
+    basic?.issueDesc,
+    basic?.customer,
+    basic?.productName,
+  ].filter(Boolean).join(' ').toLowerCase();
+
+  if (/客户|客诉|投诉|售后|market|customer/.test(seed)) {
+    return zh ? '客户投诉/市场问题' : 'customer complaint or market issue';
+  }
+  if (/设计|结构|nvh|图纸|design|drawing|structure/.test(seed)) {
+    return zh ? '设计/结构问题' : 'design or structural issue';
+  }
+  if (/供应商|sqe|来料|supplier|incoming/.test(seed)) {
+    return zh ? '供应商质量问题' : 'supplier quality issue';
+  }
+  if (/生产|工艺|制程|产线|process|line|manufactur/.test(seed)) {
+    return zh ? '生产过程问题' : 'production process issue';
+  }
+  return zh ? '制造质量问题' : 'manufacturing quality issue';
+}
+
+function getGuidedStepLabel(stepCode, locale = 'zh') {
+  const zh = normalizeLocale(locale) === 'zh';
+  return ({
+    s0: zh ? 'D1 团队建立' : 'D1 Team Setup',
+    s1: zh ? 'D2 问题描述' : 'D2 Problem Description',
+    s2: zh ? 'D3 临时遏制措施' : 'D3 Interim Containment',
+    s3: zh ? 'D4 根本原因分析与验证' : 'D4 Root Cause Analysis',
+    s4: zh ? 'D5 选择并验证永久纠正措施' : 'D5 Permanent Corrective Actions',
+    s5: zh ? 'D6 实施并验证永久纠正措施' : 'D6 Implementation and Validation',
+    s6: zh ? 'D7 预防再发生' : 'D7 Prevent Recurrence',
+    s7: zh ? 'D8 团队认可与结案' : 'D8 Closure',
+  }[stepCode] || (zh ? '当前步骤' : 'Current step'));
+}
+
+function getGuidedStepExpectation(stepCode, locale = 'zh') {
+  const zh = normalizeLocale(locale) === 'zh';
+  const map = {
+    s0: zh
+      ? '必须体现跨职能团队、角色/岗位/姓名/联系方式/部门/职责/RACI，以及 Champion、Team Leader、SME、Recorder、现场代表、会议频率和升级机制。'
+      : 'Show a cross-functional team with role/title/name/contact/department/responsibility/RACI plus Champion, Team Leader, SME, Recorder, site representative, cadence, and escalation.',
+    s1: zh
+      ? '只能写事实，必须量化，至少覆盖一句话问题定义、5W2H、范围边界、OK vs NOK、Is / Is Not 和风险影响。'
+      : 'Use facts only and quantify them. Cover one-sentence definition, 5W2H, scope boundary, OK vs NOK, Is / Is Not, and risk impact.',
+    s2: zh
+      ? '聚焦止血，不要写永久措施。至少覆盖原材料、WIP、成品、在途、客户库存、供应商库存、Clean Point、责任人、日期、状态和剩余风险。'
+      : 'Focus on stopping the bleed, not permanent fixes. Cover raw material, WIP, FG, transit, customer stock, supplier stock, clean point, owner, dates, status, and residual risk.',
+    s3: zh
+      ? '必须区分发生原因、逃逸原因和系统原因，给出鱼骨/5Why逻辑，并标明验证方法、验证数据、结论和置信度。'
+      : 'Separate occurrence, escape, and system causes. Include fishbone/5-Why logic plus validation method, data, conclusion, and confidence.',
+    s4: zh
+      ? '每个真因至少对应一条永久措施，优先硬措施，同时说明方案比较、责任人、日期、状态、验收标准和副作用风险。'
+      : 'Map each confirmed cause to at least one permanent action, preferably a hard control, with option comparison, owner, timing, status, acceptance criteria, and side-effect risk.',
+    s5: zh
+      ? '必须给出实施动作、实施证据、样本量、验证周期、改善前后数据、量产判断、D3撤销条件和新风险监控。'
+      : 'Include implementation actions, evidence, sample size, validation period, before/after data, production-readiness judgement, D3 exit criteria, and new-risk monitoring.',
+    s6: zh
+      ? '必须体现 PFMEA/Control Plan/SOP 等文件更新、横向展开、防错/联锁/报警、知识沉淀和长期监控标准。'
+      : 'Show PFMEA/Control Plan/SOP updates, read-across, poka-yoke/interlock/alarm, knowledge capture, and long-term monitoring criteria.',
+    s7: zh
+      ? '必须体现结案检查表、观察期结果、Lessons Learned、团队认可和最终签核结论；无长期验证不得正式结案。'
+      : 'Include closure checklist, observation period result, lessons learned, recognition, and final sign-off. No formal closure without sustained verification.',
+  };
+  return map[stepCode] || (zh ? '按 8D 要求输出当前步骤。' : 'Output the current step in a proper 8D format.');
+}
+
 export const PROMPT_REGISTRY = {
   report_full_v4: {
     id: 'report_full_v4',
@@ -149,6 +219,67 @@ export const PROMPT_REGISTRY = {
           zh ? '返回 JSON：{"answer":""}。' : 'Return JSON: {"answer":""}.',
           'Input JSON:',
           JSON.stringify({ stepCode, answer, basic, locale }, null, 2),
+        ].join('\n\n'),
+      });
+    },
+  },
+  guided_step_brief_v1: {
+    id: 'guided_step_brief_v1',
+    tags: ['worker', 'guided', 'brief', 'json', 'step-principles'],
+    api: 'POST /api/problems/:id/guided-steps/:stepCode/brief',
+    build({ stepCode, basic, locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      const task = buildGuidedStepPrompt(stepCode, locale);
+      const issueType = getProblemTypeHint(basic, locale);
+      return withMeta(this, {
+        systemPrompt: zh
+          ? '你是 8D 引导式问题解决顾问。请根据问题类别和当前步骤，生成本步骤“主要工作及原则”的简明专业说明。只返回 JSON。'
+          : 'You are an 8D guided-problem-solving advisor. Generate the main work and principles for the current step. Return JSON only.',
+        userPrompt: [
+          zh
+            ? `请针对 ${getGuidedStepLabel(stepCode, locale)} 生成“本部分主要工作及原则”。问题类别判断为：${issueType}。`
+            : `Generate the "main work and principles" block for ${getGuidedStepLabel(stepCode, locale)}. Problem type: ${issueType}.`,
+          zh
+            ? `请结合以下步骤任务与要求：${task.task || ''}`
+            : `Use this step task and expectation: ${task.task || ''}`,
+          getGuidedStepExpectation(stepCode, locale),
+          zh
+            ? '返回 JSON：{"summary":"","work_items":[""],"principles":[""],"deliverables":[""]}。每个数组建议 3-5 条，内容要具体、工程化、适合直接展示给用户。'
+            : 'Return JSON: {"summary":"","work_items":[""],"principles":[""],"deliverables":[""]}. Use 3-5 practical bullet points per array.',
+          'Input JSON:',
+          JSON.stringify({ stepCode, basic, locale, issueType }, null, 2),
+        ].join('\n\n'),
+      });
+    },
+  },
+  guided_section_generate_v1: {
+    id: 'guided_section_generate_v1',
+    tags: ['worker', 'guided', 'section-generate', 'json', 'analysis'],
+    api: 'POST /api/problems/:id/guided-steps/:stepCode/generate',
+    build({ stepCode, input = '', basic, currentSection = '', locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      const task = buildGuidedStepPrompt(stepCode, locale);
+      return withMeta(this, {
+        systemPrompt: zh
+          ? '你是 8D 引导步骤生成助手。请根据基础信息、问题描述和用户补充输入，生成当前步骤的专业报告内容，并同步给出完成情况分析。只返回 JSON。'
+          : 'You are an 8D guided-step generation assistant. Generate the current step report content and the completion analysis. Return JSON only.',
+        userPrompt: [
+          zh
+            ? `请生成 ${getGuidedStepLabel(stepCode, locale)} 的报告正文。`
+            : `Generate the report content for ${getGuidedStepLabel(stepCode, locale)}.`,
+          zh ? `步骤任务：${task.task || ''}` : `Step task: ${task.task || ''}`,
+          getGuidedStepExpectation(stepCode, locale),
+          zh
+            ? '必须严格基于以下信息：用户在输入框中填写的信息 + 问题基础信息 + 问题描述。不能伪造证据；对不确定内容必须标注【待验证】或【待补充】。'
+            : 'Use only the input-box content, the basic problem information, and the problem description. Do not fabricate evidence. Mark uncertain content as pending.',
+          zh
+            ? '同时分析本步骤当前结果，分别给出：做得好的点、需要优化、缺失项、建议措施。'
+            : 'Also analyze the current step result and return good points, improvements, missing items, and suggested actions.',
+          zh
+            ? '返回 JSON：{"content":"","analysis":{"good_points":[""],"improve_points":[""],"missing_items":[""],"measures":[""]}}。其中 content 为适合直接写入本步骤报告预览的正文字符串。'
+            : 'Return JSON: {"content":"","analysis":{"good_points":[""],"improve_points":[""],"missing_items":[""],"measures":[""]}}. The content must be ready to write into the report preview.',
+          'Input JSON:',
+          JSON.stringify({ stepCode, input, currentSection, basic, locale }, null, 2),
         ].join('\n\n'),
       });
     },

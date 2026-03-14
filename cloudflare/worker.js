@@ -1,4 +1,4 @@
-import { buildGuidedSteps, buildPromptById } from '../shared/promptRegistry.js';
+import { buildGuidedStepPrompt, buildGuidedSteps, buildPromptById } from '../shared/promptRegistry.js';
 
 const DEFAULT_LOGIN_CODE = '246810';
 const DEFAULT_CF_MODEL = '@cf/meta/llama-3.1-8b-instruct';
@@ -75,6 +75,13 @@ function firstHit(source, patterns) {
     }
   }
   return '';
+}
+
+function hasSignal(value, patterns = []) {
+  const text = String(value || '').trim();
+  if (!text) return false;
+  if (!patterns.length) return text.length > 0;
+  return patterns.some((pattern) => pattern.test(text));
 }
 
 function parseNaturalInput(text) {
@@ -561,6 +568,121 @@ function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
   }
 }
 
+function buildLocalGuidedAnalysis({ stepCode, content, basic, locale = 'zh' }) {
+  const zh = normalizeLocale(locale) === 'zh';
+  const text = String(content || '').trim();
+  const checks = [];
+  const add = (ok, titleZh, titleEn, detailZh, detailEn, sev = 'warning') => {
+    checks.push({
+      ok,
+      sev: ok ? 'success' : sev,
+      t: zh ? titleZh : titleEn,
+      d: zh ? detailZh : detailEn,
+    });
+  };
+
+  switch (stepCode) {
+    case 's0':
+      add(text.length >= 18, '团队职责已初步明确', 'Roles are partially defined', '建议写清牵头人、参与部门和协同方式。', 'Clarify the owner, participating functions, and collaboration rhythm.', 'blocker');
+      add(hasSignal(text, [/(质量|工艺|生产|设备|供应链|客户|quality|process|production|equipment|supply|customer)/i]), '已覆盖关键职能', 'Key functions are covered', '建议至少覆盖质量、工艺、生产、设备及客户接口。', 'Cover quality, process, production, equipment, and customer interface.', 'warning');
+      add(hasSignal(text, [/(完成|日期|时点|每周|每日|before|deadline|weekly|daily|date)/i]), '已包含时间或节奏', 'Timing or cadence is defined', '建议补充完成时点和例会节奏。', 'Add milestone timing and review cadence.', 'info');
+      break;
+    case 's1':
+      add(Boolean(String(basic?.issueDesc || text).trim()), '问题现象已描述', 'Symptom is described', '补充问题现象，避免只写标题。', 'Add the symptom instead of only a short title.', 'blocker');
+      add(Boolean(String(basic?.standardDesc || text).trim()), '标准要求已覆盖', 'Standard is covered', '建议写清标准要求或合格判定条件。', 'State the standard or pass criteria.', 'warning');
+      add(Boolean(String(basic?.actualDesc || text).trim()), '实际结果已覆盖', 'Actual result is covered', '建议写清测量结果、偏差或不良表现。', 'State the actual result, deviation, or defect expression.', 'warning');
+      add(Boolean(String(basic?.foundLocation || basic?.lotScope || text).trim()), '地点或范围已覆盖', 'Location or scope is covered', '建议补充发现地点和影响批次。', 'Add the found location and affected lot scope.', 'info');
+      break;
+    case 's2':
+      add(hasSignal(text || basic?.containmentDesc, [/(隔离|筛选|暂停|停发|围堵|isolate|screen|stop|contain)/i]), '临时围堵动作已覆盖', 'Containment action is covered', '建议写清隔离、停发、筛选等动作。', 'Describe isolate, stop-ship, or screening actions.', 'blocker');
+      add(hasSignal(text || basic?.lotScope, [/(库存|在制|客户|批次|stock|wip|customer|lot)/i]), '围堵范围已覆盖', 'Containment coverage is covered', '建议明确库存、在制、待发货和客户现场范围。', 'Clarify stock, WIP, outbound, and customer-site coverage.', 'warning');
+      add(hasSignal(text, [/(完成|责任|负责人|时间|owner|due|date|completed)/i]), '责任人与时间已体现', 'Owner and timing are visible', '建议补充执行人和完成时间。', 'Add the owner and completion timing.', 'info');
+      break;
+    case 's3':
+      add(hasSignal(text || basic?.clueDesc, [/(原因|参数|工装|夹具|root|parameter|fixture|tool)/i]), '已涉及发生原因', 'Occurrence cause is present', '建议补充导致问题发生的工艺或设备原因。', 'Add the process or equipment cause of occurrence.', 'blocker');
+      add(hasSignal(text, [/(流出|漏检|检验|控制|escape|inspection|control)/i]), '已涉及流出原因', 'Escape cause is present', '建议说明为什么现有控制没有拦截。', 'Explain why current controls failed to stop escape.', 'warning');
+      add(hasSignal(text, [/(数据|验证|试验|5why|5 why|evidence|data|test)/i]), '已体现分析证据', 'Supporting evidence is present', '建议加入 5 Why、试验或数据证据。', 'Add 5 Why, trials, or data-based evidence.', 'info');
+      break;
+    case 's4':
+      add(hasSignal(text || basic?.actionDesc, [/(措施|调整|增加|更新|action|update|lock|add)/i]), '永久措施已提出', 'Permanent action is proposed', '建议至少给出一条针对发生原因的永久措施。', 'Propose at least one action for the occurrence cause.', 'blocker');
+      add(hasSignal(text, [/(原因|对应|流出|发生|root|occurrence|escape|cause)/i]), '措施与原因关系较清晰', 'Cause-action mapping is visible', '建议明确每条措施对应哪个根因。', 'Show which cause each action addresses.', 'warning');
+      add(hasSignal(text, [/(责任|负责人|日期|完成|owner|due|date|closure)/i]), '责任人与关闭条件已体现', 'Owner and closure criteria are visible', '建议补充责任人、完成时点和关闭标准。', 'Add owner, due date, and closure criteria.', 'info');
+      break;
+    case 's5':
+      add(hasSignal(text, [/(批次|样本|趋势|合格|稳定|lot|sample|trend|pass|stable|mm|%|ppm)/i]), '验证数据已体现', 'Validation data is present', '建议补充样本量、批次和趋势结果。', 'Add sample size, lot count, and trend result.', 'blocker');
+      add(hasSignal(text, [/(客户|投诉|反馈|customer|complaint|feedback)/i]), '客户结果已覆盖', 'Customer outcome is covered', '建议写明客户反馈或客诉变化。', 'State customer feedback or complaint status.', 'warning');
+      add(hasSignal(text, [/(连续|三批|周期|三周|consecutive|period|weeks)/i]), '验证周期已体现', 'Validation period is visible', '建议补充验证周期或连续批次要求。', 'Add the validation period or consecutive-lot requirement.', 'info');
+      break;
+    case 's6':
+      add(hasSignal(text, [/(SOP|PFMEA|控制计划|检验标准|control plan|inspection|document)/i]), '文件更新已体现', 'Document update is present', '建议明确 SOP、PFMEA、控制计划或检验标准更新。', 'Specify SOP, PFMEA, control-plan, or inspection-standard updates.', 'blocker');
+      add(hasSignal(text, [/(培训|审核|防错|training|audit|poka)/i]), '培训或审核安排已体现', 'Training or audit is present', '建议增加培训、审核或防错动作。', 'Add training, audit, or poka-yoke actions.', 'warning');
+      add(hasSignal(text, [/(横向|同类|类似|产线|similar|line|product)/i]), '横向展开已体现', 'Horizontal deployment is present', '建议说明是否同步扩展到类似产品或产线。', 'Explain whether similar products or lines are covered.', 'info');
+      break;
+    case 's7':
+      add(hasSignal(text, [/(结案|关闭|close|closure)/i]), '结案状态已体现', 'Closure status is present', '建议写明当前是否满足结案条件。', 'State whether closure conditions are met.', 'blocker');
+      add(hasSignal(text, [/(未结|待办|风险|open|pending|follow-up)/i]), '未结事项已体现', 'Open items are present', '建议列出仍需跟踪的未结事项。', 'List remaining open follow-up items.', 'warning');
+      add(hasSignal(text, [/(每周|每月|责任人|weekly|monthly|owner|cadence)/i]), '跟踪机制已体现', 'Tracking cadence is present', '建议补充跟踪频率和责任人。', 'Add follow-up cadence and owner.', 'info');
+      break;
+    default:
+      add(text.length > 0, '当前步骤已有内容', 'Current step has content', '建议先补充当前步骤内容。', 'Add content for the current step first.', 'blocker');
+  }
+
+  return {
+    good_points: checks.filter((item) => item.sev === 'success').map((item) => cleanValue(item.t)).filter(Boolean),
+    improve_points: checks.filter((item) => item.sev === 'warning' || item.sev === 'info').map((item) => cleanValue(`${item.t}：${item.d}`)).filter(Boolean),
+    missing_items: checks.filter((item) => item.sev === 'blocker').map((item) => cleanValue(`${item.t}：${item.d}`)).filter(Boolean),
+    measures: checks.filter((item) => !item.ok).map((item) => cleanValue(item.d)).filter(Boolean),
+  };
+}
+
+function buildLocalGuidedBrief({ stepCode, basic, locale = 'zh' }) {
+  const zh = normalizeLocale(locale) === 'zh';
+  const prompt = buildGuidedStepPrompt(stepCode, locale);
+  const seed = [basic?.templateGroup, basic?.title, basic?.issueDesc, basic?.customer].filter(Boolean).join(' ').toLowerCase();
+  const issueType = /客户|客诉|投诉|售后|market|customer/.test(seed)
+    ? (zh ? '客户投诉/市场问题' : 'customer complaint or market issue')
+    : /设计|结构|图纸|design|drawing|structure/.test(seed)
+      ? (zh ? '设计/结构问题' : 'design or structural issue')
+      : /供应商|来料|sqe|supplier|incoming/.test(seed)
+        ? (zh ? '供应商质量问题' : 'supplier quality issue')
+        : /生产|工艺|制程|产线|process|line|manufactur/.test(seed)
+          ? (zh ? '生产过程问题' : 'production process issue')
+          : (zh ? '制造质量问题' : 'manufacturing quality issue');
+
+  const workMap = {
+    s0: zh ? ['明确关键角色和跨职能成员。', '定义会议机制、升级路径和客户接口。', '确认职责、RACI 和关键时间点。'] : ['Clarify key roles and cross-functional members.', 'Define cadence, escalation, and customer interface.', 'Confirm responsibilities, RACI, and milestones.'],
+    s1: zh ? ['把问题定义成事实化的一句话。', '补齐 5W2H、范围边界、标准值和实测值。', '明确 OK/NOK、Is/Is Not 和风险影响。'] : ['Turn the issue into a factual one-sentence definition.', 'Complete 5W2H, boundary, target, and actual.', 'Clarify OK/NOK, Is/Is Not, and risk impact.'],
+    s2: zh ? ['覆盖库存、WIP、在途、客户和供应商库存。', '写清临时措施、责任人、日期和状态。', '定义 Clean Point/Break Point 和剩余风险。'] : ['Cover stock, WIP, transit, customer, and supplier stock.', 'State interim actions, owners, dates, and status.', 'Define clean point/break point and residual risk.'],
+    s3: zh ? ['区分发生原因、逃逸原因和系统原因。', '形成鱼骨/5Why 推理链。', '用验证方法和数据确认真因。'] : ['Separate occurrence, escape, and system causes.', 'Build a fishbone/5-Why reasoning chain.', 'Confirm the true cause with methods and data.'],
+    s4: zh ? ['让每个真因至少对应一条永久措施。', '优先硬措施并比较备选方案。', '明确验收标准、副作用和责任分工。'] : ['Map each true cause to at least one permanent action.', 'Prefer hard controls and compare options.', 'Clarify acceptance criteria, side effects, and ownership.'],
+    s5: zh ? ['落实实施动作和实施证据。', '比较改善前后数据、样本量和周期。', '判断量产条件、D3 撤销条件和新风险。'] : ['Execute implementation actions and evidence.', 'Compare before/after data, sample size, and period.', 'Judge production readiness, D3 exit criteria, and new risk.'],
+    s6: zh ? ['更新 PFMEA、Control Plan、SOP 等系统文件。', '落实横向展开和防错/联锁/报警。', '明确长期监控标准和知识沉淀。'] : ['Update PFMEA, Control Plan, SOP, and similar system files.', 'Deploy read-across and poka-yoke/interlock/alarm.', 'Clarify long-term monitoring and knowledge capture.'],
+    s7: zh ? ['按结案检查表确认闭环条件。', '总结观察期结果、未结项和经验教训。', '给出团队认可方式和最终签核结论。'] : ['Confirm closure with a checklist.', 'Summarize observation-period result, open items, and lessons learned.', 'Provide recognition and final sign-off.'],
+  };
+
+  return {
+    summary: zh
+      ? `${prompt.task || '当前步骤'}当前按${issueType}推进，目标是形成可直接写入 8D 报告的本步骤内容。`
+      : `${prompt.task || 'Current step'} is being handled as a ${issueType} and should result in report-ready step content.`,
+    work_items: [cleanValue(prompt.task), ...(workMap[stepCode] || [])].filter(Boolean).slice(0, 4),
+    principles: zh
+      ? ['以事实、责任、验证为主线。', '不把假设写成结论。', '信息缺失时明确标注【待验证】或【待补充】。']
+      : ['Keep the step factual, accountable, and verifiable.', 'Do not turn assumptions into conclusions.', 'Mark missing details as pending or to be validated.'],
+    deliverables: zh
+      ? ['输出本步骤结构化报告正文。', '识别优点、需优化项和缺失项。', '形成下一步补充措施建议。']
+      : ['Output structured section content.', 'Identify strengths, improvements, and gaps.', 'Produce next-step action suggestions.'],
+  };
+}
+
+function buildLocalGuidedSectionResult({ stepCode, input, basic, currentSection = '', locale = 'zh' }) {
+  const mergedInput = [currentSection, input].filter(Boolean).join('\n');
+  const content = buildLocalGuidedRewrite({ stepCode, answer: mergedInput, basic, locale });
+  return {
+    content,
+    analysis: buildLocalGuidedAnalysis({ stepCode, content, basic, locale }),
+  };
+}
+
 
 function extractJsonBlock(text) {
   if (!text || typeof text !== 'string') {
@@ -927,12 +1049,91 @@ async function handleGuidedSteps(problemId, locale = 'zh') {
   });
 }
 
+async function handleGuidedStepBrief(env, problemId, stepCode, body) {
+  const locale = normalizeLocale(body?.locale);
+  const normalizedBasic = enrichBasicInfo(body?.basic || {}, locale);
+  let data = buildLocalGuidedBrief({ stepCode, basic: normalizedBasic, locale });
+
+  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+    try {
+      const aiPrompts = buildPromptById('guided_step_brief_v1', { stepCode, basic: normalizedBasic, locale });
+      const aiData = await runAiJson({
+        env,
+        requestedModel: body?.model,
+        requestedProviders: body?.providers,
+        systemPrompt: aiPrompts.systemPrompt,
+        userPrompt: aiPrompts.userPrompt,
+      });
+      data = {
+        summary: cleanValue(aiData?.summary) || data.summary,
+        work_items: Array.isArray(aiData?.work_items) ? aiData.work_items.map(cleanValue).filter(Boolean) : data.work_items,
+        principles: Array.isArray(aiData?.principles) ? aiData.principles.map(cleanValue).filter(Boolean) : data.principles,
+        deliverables: Array.isArray(aiData?.deliverables) ? aiData.deliverables.map(cleanValue).filter(Boolean) : data.deliverables,
+      };
+    } catch {}
+  }
+
+  return jsonResponse({
+    ok: true,
+    problemId: defaultProblemId(problemId),
+    stepCode,
+    data,
+  });
+}
+
 async function handleSaveGuidedStep(problemId, stepCode, body) {
   return jsonResponse({
     ok: true,
     problemId: defaultProblemId(problemId),
     stepCode,
     data: { answer: String(body?.answer || '') },
+  });
+}
+
+async function handleGenerateGuidedStep(env, problemId, stepCode, body) {
+  const locale = normalizeLocale(body?.locale);
+  const normalizedBasic = enrichBasicInfo(body?.basic || {}, locale);
+  let result = buildLocalGuidedSectionResult({
+    stepCode,
+    input: body?.input || '',
+    basic: normalizedBasic,
+    currentSection: body?.currentSection || '',
+    locale,
+  });
+
+  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+    try {
+      const aiPrompts = buildPromptById('guided_section_generate_v1', {
+        stepCode,
+        input: body?.input || '',
+        currentSection: body?.currentSection || '',
+        basic: normalizedBasic,
+        locale,
+      });
+      const aiData = await runAiJson({
+        env,
+        requestedModel: body?.model,
+        requestedProviders: body?.providers,
+        systemPrompt: aiPrompts.systemPrompt,
+        userPrompt: aiPrompts.userPrompt,
+      });
+      result = {
+        content: cleanValue(aiData?.content) || result.content,
+        analysis: {
+          good_points: Array.isArray(aiData?.analysis?.good_points) ? aiData.analysis.good_points.map(cleanValue).filter(Boolean) : result.analysis.good_points,
+          improve_points: Array.isArray(aiData?.analysis?.improve_points) ? aiData.analysis.improve_points.map(cleanValue).filter(Boolean) : result.analysis.improve_points,
+          missing_items: Array.isArray(aiData?.analysis?.missing_items) ? aiData.analysis.missing_items.map(cleanValue).filter(Boolean) : result.analysis.missing_items,
+          measures: Array.isArray(aiData?.analysis?.measures) ? aiData.analysis.measures.map(cleanValue).filter(Boolean) : result.analysis.measures,
+        },
+      };
+    } catch {}
+  }
+
+  return jsonResponse({
+    ok: true,
+    problemId: defaultProblemId(problemId),
+    stepCode,
+    data: result,
   });
 }
 
@@ -1102,6 +1303,16 @@ async function routeApi(request, env, url) {
   const saveGuidedMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)$/);
   if (request.method === 'POST' && saveGuidedMatch && saveGuidedMatch[2] !== 'assemble') {
     return handleSaveGuidedStep(saveGuidedMatch[1], saveGuidedMatch[2], body);
+  }
+
+  const guidedBriefMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)\/brief$/);
+  if (request.method === 'POST' && guidedBriefMatch) {
+    return handleGuidedStepBrief(env, guidedBriefMatch[1], guidedBriefMatch[2], body);
+  }
+
+  const generateGuidedMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)\/generate$/);
+  if (request.method === 'POST' && generateGuidedMatch) {
+    return handleGenerateGuidedStep(env, generateGuidedMatch[1], generateGuidedMatch[2], body);
   }
 
   const rewriteGuidedMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)\/rewrite$/);

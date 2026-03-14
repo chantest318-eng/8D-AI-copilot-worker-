@@ -178,6 +178,27 @@ const buildGuideReview = ({ stepKey, answer, basic, locale }) => {
   return { checks, suggestions: checks.filter((item) => !item.ok).map((item) => item.d) };
 };
 
+const normalizeGuideBriefData = (value, locale = 'zh') => {
+  const zh = locale === 'zh';
+  return {
+    summary: String(value?.summary || (zh ? '当前步骤将根据问题类型自动生成主要工作及原则。' : 'The main work and principles will be generated for this step.')).trim(),
+    workItems: Array.isArray(value?.workItems) ? value.workItems : (Array.isArray(value?.work_items) ? value.work_items : []),
+    principles: Array.isArray(value?.principles) ? value.principles : [],
+    deliverables: Array.isArray(value?.deliverables) ? value.deliverables : [],
+  };
+};
+
+const normalizeGuideAnalysisData = (value, locale = 'zh') => {
+  const fallback = { goodPoints: [], improvePoints: [], missingItems: [], measures: [] };
+  if (!value || typeof value !== 'object') return fallback;
+  return {
+    goodPoints: (Array.isArray(value.goodPoints) ? value.goodPoints : (Array.isArray(value.good_points) ? value.good_points : [])).map((item) => String(item || '').trim()).filter(Boolean),
+    improvePoints: (Array.isArray(value.improvePoints) ? value.improvePoints : (Array.isArray(value.improve_points) ? value.improve_points : [])).map((item) => String(item || '').trim()).filter(Boolean),
+    missingItems: (Array.isArray(value.missingItems) ? value.missingItems : (Array.isArray(value.missing_items) ? value.missing_items : [])).map((item) => String(item || '').trim()).filter(Boolean),
+    measures: (Array.isArray(value.measures) ? value.measures : []).map((item) => String(item || '').trim()).filter(Boolean),
+  };
+};
+
 const Field = ({ label, wide, children }) => <label className={`field ${wide ? 'span-two' : ''}`}><span>{label}</span>{children}</label>;
 const Modal = ({ open, title, onClose, className = '', children }) => open ? <div className='modal-backdrop' onClick={onClose}><div className={`modal-card ${className}`.trim()} onClick={(event) => event.stopPropagation()}><div className='section-header'><h3>{title}</h3><button className='icon-button' onClick={onClose}>x</button></div>{children}</div></div> : null;
 
@@ -199,10 +220,13 @@ export default function App() {
   const [guidePrompts, setGuidePrompts] = useState({});
   const [guideSectionDrafts, setGuideSectionDrafts] = useState({});
   const [guideSectionOverrides, setGuideSectionOverrides] = useState({});
-  const [guideSupplements, setGuideSupplements] = useState({});
+  const [guideInputs, setGuideInputs] = useState({});
+  const [guideBriefs, setGuideBriefs] = useState({});
+  const [guideReviews, setGuideReviews] = useState({});
+  const [guideBriefLoading, setGuideBriefLoading] = useState({});
   const [guideAutoSaveState, setGuideAutoSaveState] = useState('idle');
   const [guideBusy, setGuideBusy] = useState(false);
-  const [rewriteBusy, setRewriteBusy] = useState(false);
+  const [guideGenerateBusy, setGuideGenerateBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -238,10 +262,11 @@ export default function App() {
   const guideFlow = guidedText.steps || [];
   const currentGuide = guideFlow.find((item) => item.key === step) || guideFlow[0] || null;
   const currentGuidePrompt = guidePrompts[step] || null;
+  const currentGuideBrief = guideBriefs[step] || null;
   const currentGuideSection = currentGuide?.section || 'D1';
   const currentGuideIndex = guideFlow.findIndex((item) => item.key === step);
   const resolvedGuide = useMemo(() => mergeGuidedAnswers(guide, guideRewrite), [guide, guideRewrite]);
-  const guideReview = useMemo(() => buildGuideReview({ stepKey: step, answer: resolvedGuide[step] || guide[step] || '', basic: draft, locale: lang }), [draft, guide, resolvedGuide, step, lang]);
+  const currentGuideReview = guideReviews[step] || null;
   const previewIssue = useMemo(() => createIssueRecord({
     basic: { ...draft },
     locale: lang,
@@ -253,10 +278,17 @@ export default function App() {
   }), [cur?.createdAt, cur?.id, draft, guide, lang, resolvedGuide, step, t.untitled]);
   const guidedPreviewIssue = useMemo(() => mergeGuideSectionDrafts(previewIssue), [previewIssue, guideSectionDrafts, guideSectionOverrides]);
   const previewText = guideSectionDrafts[currentGuideSection] ?? serializeStructuredSection(buildStructuredReport(guidedPreviewIssue, lang, { keepTags }).sections.find((section) => section.code === currentGuideSection)) ?? previewIssue.sections?.[currentGuideSection] ?? cur?.sections?.[currentGuideSection] ?? '';
-  const currentSupplement = guideSupplements[currentGuideSection] || '';
-  const guideStrengths = useMemo(() => guideReview.checks.filter((item) => item.sev === 'success'), [guideReview]);
-  const guideNeedsWork = useMemo(() => guideReview.checks.filter((item) => item.sev === 'warning' || item.sev === 'info'), [guideReview]);
-  const guideMissing = useMemo(() => guideReview.checks.filter((item) => item.sev === 'blocker'), [guideReview]);
+  const currentGuideInput = guideInputs[step] || '';
+  const guideStrengths = currentGuideReview?.goodPoints || [];
+  const guideNeedsWork = currentGuideReview?.improvePoints || [];
+  const guideMissing = currentGuideReview?.missingItems || [];
+  const guideMeasures = currentGuideReview?.measures || [];
+  const displayGuideBrief = useMemo(() => normalizeGuideBriefData(currentGuideBrief || {
+    summary: currentGuidePrompt?.task || currentGuide?.description || guidedText.stepHelper,
+    workItems: currentGuide?.questions || [],
+    principles: currentGuidePrompt?.instructions ? [currentGuidePrompt.instructions] : [],
+    deliverables: currentGuide?.draftHint ? [currentGuide.draftHint] : [],
+  }, lang), [currentGuide, currentGuideBrief, currentGuidePrompt, guidedText.stepHelper, lang]);
   const guideAutoSaveLabel = ({
     idle: guidedText.autoSaveIdle,
     pending: guidedText.autoSavePending,
@@ -315,6 +347,26 @@ export default function App() {
     })();
     return () => { dead = true; };
   }, [view, cur?.id, lang]);
+  useEffect(() => {
+    if (view !== 'guided' || !currentGuide || guideBriefs[step] || guideBriefLoading[step]) return undefined;
+    let dead = false;
+    (async () => {
+      setGuideBriefLoading((value) => ({ ...value, [step]: true }));
+      try {
+        const response = await problemApi.getGuidedStepBrief({ problemId: cur?.id, stepCode: step, basic: draft, locale: lang });
+        if (!dead) {
+          setGuideBriefs((value) => ({ ...value, [step]: normalizeGuideBriefData(response?.data, lang) }));
+        }
+      } catch (error) {
+        if (!dead) fail('AI brief failed', error);
+      } finally {
+        if (!dead) {
+          setGuideBriefLoading((value) => ({ ...value, [step]: false }));
+        }
+      }
+    })();
+    return () => { dead = true; };
+  }, [cur?.id, currentGuide, draft, guideBriefLoading, guideBriefs, lang, step, view]);
   useEffect(() => {
     setGuideAutoSaveState('idle');
   }, [step, cur?.id, view]);
@@ -391,7 +443,10 @@ export default function App() {
     setGuideRewrite({});
     setGuideSectionDrafts(item.sections || {});
     setGuideSectionOverrides(item.sectionOverrides || {});
-    setGuideSupplements({});
+    setGuideInputs({});
+    setGuideBriefs({});
+    setGuideReviews({});
+    setGuideBriefLoading({});
     setStep('s0');
     nav('editor');
   };
@@ -403,7 +458,10 @@ export default function App() {
     setGuidePrompts({});
     setGuideSectionDrafts({});
     setGuideSectionOverrides({});
-    setGuideSupplements({});
+    setGuideInputs({});
+    setGuideBriefs({});
+    setGuideReviews({});
+    setGuideBriefLoading({});
     setPending(null);
     setStep('s0');
     nav('new-issue');
@@ -417,7 +475,10 @@ export default function App() {
       setGuideSectionOverrides(item.sectionOverrides || {});
     }
     setGuideRewrite({});
-    setGuideSupplements({});
+    setGuideInputs({});
+    setGuideBriefs({});
+    setGuideReviews({});
+    setGuideBriefLoading({});
     setStep('s0');
     nav('guided');
   };
@@ -469,7 +530,10 @@ export default function App() {
     setGuideRewrite({});
     setGuideSectionDrafts(item.sections || {});
     setGuideSectionOverrides(item.sectionOverrides || {});
-    setGuideSupplements({});
+    setGuideInputs({});
+    setGuideBriefs({});
+    setGuideReviews({});
+    setGuideBriefLoading({});
     setStep('s0');
     nav('guided');
     note(t.guidedDone);
@@ -520,7 +584,7 @@ export default function App() {
     setPending(null);
     await run(mode);
   };
-  const persistGuideStep = async ({ showToast = true, answerOverride = null, overrideSection = null, markAutoSaved = false } = {}) => {
+  const persistGuideStep = async ({ showToast = true, answerOverride = null, overrideSection = null, sectionTextOverride = null, markAutoSaved = false } = {}) => {
     if (!currentGuide) return;
     const answer = String(answerOverride ?? previewText ?? resolvedGuide[currentGuide.key] ?? guide[currentGuide.key] ?? '').trim();
     try {
@@ -547,6 +611,10 @@ export default function App() {
         status: 'guided',
         updatedAt: Date.now(),
       });
+      if (sectionTextOverride !== null) {
+        nextItem.sections = { ...(nextItem.sections || {}), [currentGuideSection]: sectionTextOverride };
+        nextItem.preview = buildSectionPreview(nextItem.sections);
+      }
       saveItem(nextItem);
       await reportApi.updateSection({ reportId: nextItem.id, sectionCode: currentGuideSection, content: answer });
       if (markAutoSaved) {
@@ -586,40 +654,54 @@ export default function App() {
     nav('editor');
     note(t.assembled);
   };
-  const rewriteGuideStep = async () => {
+  const generateGuideSection = async () => {
     if (!currentGuide) return;
-    const supplement = String(currentSupplement || '').trim();
-    if (!supplement) {
-      note(guidedText.supplementEmpty);
-      return;
-    }
-    setRewriteBusy(true);
+    setGuideGenerateBusy(true);
     try {
-      const mergedAnswer = [previewText || resolvedGuide[currentGuide.key] || guide[currentGuide.key] || '', supplement].filter(Boolean).join('\n');
-      const response = await problemApi.rewriteGuidedStep({ problemId: cur?.id, stepCode: currentGuide.key, answer: mergedAnswer, basic: draft, locale: lang });
-      const rewritten = String(response?.data?.answer || '').trim();
-      if (!rewritten) {
-        note(guidedText.rewriteFallback);
+      const response = await problemApi.generateGuidedSection({
+        problemId: cur?.id,
+        stepCode: currentGuide.key,
+        input: currentGuideInput,
+        currentSection: previewText,
+        basic: draft,
+        locale: lang,
+      });
+      const generated = String(response?.data?.content || '').trim();
+      if (!generated) {
+        note(guidedText.generateFallback);
         return;
       }
-      setGuide((value) => ({ ...value, [currentGuide.key]: mergedAnswer }));
-      setGuideRewrite((value) => ({ ...value, [currentGuide.key]: rewritten }));
-      setGuideSupplements((value) => ({ ...value, [currentGuideSection]: '' }));
-      setGuideSectionDrafts((value) => {
+      const aiReview = normalizeGuideAnalysisData(response?.data?.analysis, lang);
+      const fallbackReview = buildGuideReview({ stepKey: currentGuide.key, answer: generated, basic: draft, locale: lang });
+      const nextReview = (aiReview.goodPoints.length || aiReview.improvePoints.length || aiReview.missingItems.length || aiReview.measures.length)
+        ? aiReview
+        : {
+            goodPoints: fallbackReview.checks.filter((item) => item.sev === 'success').map((item) => item.t),
+            improvePoints: fallbackReview.checks.filter((item) => item.sev === 'warning' || item.sev === 'info').map((item) => `${item.t}：${item.d}`),
+            missingItems: fallbackReview.checks.filter((item) => item.sev === 'blocker').map((item) => `${item.t}：${item.d}`),
+            measures: fallbackReview.suggestions,
+          };
+      setGuide((value) => ({ ...value, [currentGuide.key]: generated }));
+      setGuideRewrite((value) => {
+        if (!value[currentGuide.key]) return value;
         const nextValue = { ...value };
-        delete nextValue[currentGuideSection];
+        delete nextValue[currentGuide.key];
         return nextValue;
       });
+      setGuideReviews((value) => ({ ...value, [currentGuide.key]: nextReview }));
+      setGuideSectionDrafts((value) => ({ ...value, [currentGuideSection]: generated }));
       setGuideSectionOverrides((value) => {
         const nextValue = { ...value };
         delete nextValue[currentGuideSection];
         return nextValue;
       });
-      note(guidedText.rewriteDone);
+      setGuideAutoSaveState('saving');
+      await persistGuideStep({ showToast: false, answerOverride: generated, sectionTextOverride: generated, markAutoSaved: true });
+      note(guidedText.generateDone);
     } catch (error) {
-      fail('AI rewrite failed', error);
+      fail('AI generate failed', error);
     } finally {
-      setRewriteBusy(false);
+      setGuideGenerateBusy(false);
     }
   };
   const jumpGuide = async (direction) => {
@@ -770,25 +852,43 @@ export default function App() {
               <h3>{guidedText.promptTitle}</h3>
             </div>
           </div>
-          {currentGuidePrompt?.task ? (
-            <div className='helper-inline top-gap'>
-              <strong>{guidedText.promptTitle}</strong>
-              <br />
-              {currentGuidePrompt.task}
-            </div>
-          ) : null}
-          <div className='helper-strip top-gap'>
+          {guideBriefLoading[step] ? <div className='helper-inline top-gap'>{guidedText.briefLoading}</div> : null}
+          <div className='helper-inline top-gap'>
+            {displayGuideBrief.summary}
+          </div>
+          <div className='helper-strip top-gap guided-brief-grid'>
             <div>
-              <strong>{guidedText.hintsTitle}</strong>
+              <strong>{lang === 'zh' ? '主要工作' : 'Main Work'}</strong>
               <div className='plain-list top-gap'>
-                {(currentGuide?.questions || []).map((question) => <div key={question}>{question}</div>)}
+                {(displayGuideBrief.workItems || []).map((item) => <div key={item}>{item}</div>)}
               </div>
             </div>
             <div>
-              <strong>{guidedText.draftTitle}</strong>
-              <p className='muted'>{currentGuide?.draftHint || guidedText.d1Backfill}</p>
+              <strong>{guidedText.hintsTitle}</strong>
+              <div className='plain-list top-gap'>
+                {(displayGuideBrief.principles || []).map((item) => <div key={item}>{item}</div>)}
+              </div>
+            </div>
+            <div>
+              <strong>{lang === 'zh' ? '输出要求' : 'Deliverables'}</strong>
+              <div className='plain-list top-gap'>
+                {(displayGuideBrief.deliverables || []).map((item) => <div key={item}>{item}</div>)}
+              </div>
             </div>
           </div>
+        </div>
+        <div className='guided-block top-gap'>
+          <div className='section-header'>
+            <div>
+              <div className='eyebrow'>{guidedText.generateTitle}</div>
+              <h3>{guidedText.inputTitle}</h3>
+              <p className='muted'>{guidedText.inputHelper}</p>
+            </div>
+            <button className='button secondary' onClick={generateGuideSection} disabled={guideGenerateBusy}>
+              {guideGenerateBusy ? guidedText.generateBusy : guidedText.generateAction}
+            </button>
+          </div>
+          <textarea className='top-gap guided-supplement-area' placeholder={guidedText.inputPlaceholder} value={currentGuideInput} onChange={(event) => setGuideInputs((value) => ({ ...value, [step]: event.target.value }))} />
         </div>
         <div className='guided-block top-gap'>
           <div className='section-header'>
@@ -815,54 +915,44 @@ export default function App() {
           <div className='section-header'>
             <div>
               <div className='eyebrow'>{guidedText.logicTitle}</div>
-              <h3>{guidedText.rewriteTitle}</h3>
-              <p className='muted'>{guideMissing.length ? guidedText.logicSubtitle : guidedText.logicPass}</p>
+              <h3>{guidedText.logicTitle}</h3>
+              <p className='muted'>{currentGuideReview ? (guideMissing.length ? guidedText.logicSubtitle : guidedText.logicPass) : guidedText.reviewEmpty}</p>
             </div>
           </div>
-          <div className='guided-review-grid top-gap'>
+          <div className='guided-review-grid top-gap guided-review-grid-four'>
             <div className='guided-review-column good'>
               <div className='guided-review-head'>{guidedText.strengthsTitle}</div>
               {guideStrengths.length ? guideStrengths.map((item) => (
-                <div className='guided-review-item good' key={`${step}-good-${item.t}`}>
-                  <strong>{item.t}</strong>
+                <div className='guided-review-item good' key={`${step}-good-${item}`}>
+                  <strong>{item}</strong>
                 </div>
               )) : <div className='guided-review-empty'>{lang === 'zh' ? '继续补充信息后，这里会显示已完成的亮点。' : 'Completed strengths will appear here after more details are added.'}</div>}
             </div>
             <div className='guided-review-column warn'>
               <div className='guided-review-head'>{guidedText.improveTitle}</div>
               {guideNeedsWork.length ? guideNeedsWork.map((item) => (
-                <div className='guided-review-item warn' key={`${step}-warn-${item.t}`}>
-                  <strong>{item.t}</strong>
-                  <p>{item.d}</p>
+                <div className='guided-review-item warn' key={`${step}-warn-${item}`}>
+                  <p>{item}</p>
                 </div>
               )) : <div className='guided-review-empty'>{lang === 'zh' ? '当前没有需要重点优化的黄色项。' : 'No medium-priority improvement items right now.'}</div>}
             </div>
             <div className='guided-review-column miss'>
               <div className='guided-review-head'>{guidedText.missingTitle}</div>
               {guideMissing.length ? guideMissing.map((item) => (
-                <div className='guided-review-item miss' key={`${step}-miss-${item.t}`}>
-                  <strong>{item.t}</strong>
-                  <p>{item.d}</p>
+                <div className='guided-review-item miss' key={`${step}-miss-${item}`}>
+                  <p>{item}</p>
                 </div>
               )) : <div className='guided-review-empty'>{lang === 'zh' ? '当前没有红色缺失项。' : 'No critical missing items right now.'}</div>}
             </div>
-          </div>
-        </div>
-        <div className='guided-block top-gap'>
-          <div className='section-header'>
-            <div>
-              <div className='eyebrow'>{guidedText.suggestionTitle}</div>
-              <h3>{guidedText.supplementTitle}</h3>
-              <p className='muted'>{guidedText.supplementHelper}</p>
+            <div className='guided-review-column info'>
+              <div className='guided-review-head'>{guidedText.measureTitle}</div>
+              {guideMeasures.length ? guideMeasures.map((item) => (
+                <div className='guided-review-item info' key={`${step}-measure-${item}`}>
+                  <p>{item}</p>
+                </div>
+              )) : <div className='guided-review-empty'>{lang === 'zh' ? '当前暂无新增措施建议。' : 'No additional suggested actions right now.'}</div>}
             </div>
-            <button className='button secondary' onClick={rewriteGuideStep} disabled={rewriteBusy}>{rewriteBusy ? guidedText.rewriteBusy : guidedText.rewriteAction}</button>
           </div>
-          <textarea className='top-gap guided-supplement-area' placeholder={guidedText.supplementPlaceholder} value={currentSupplement} onChange={(event) => setGuideSupplements((value) => ({ ...value, [currentGuideSection]: event.target.value }))} />
-          {guideReview.suggestions.length ? (
-            <div className='plain-list top-gap'>
-              {guideReview.suggestions.map((item) => <div className='helper-inline' key={item}>{item}</div>)}
-            </div>
-          ) : null}
         </div>
         <p className='muted top-gap'>{guidedText.reportSourceHint}</p>
         <div className='hero-actions wrap-actions'>
