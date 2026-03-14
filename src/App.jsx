@@ -1,8 +1,9 @@
 ﻿import React, { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { authApi, billingApi, buildSectionPreview, createIssueRecord, DEFAULT_LOGIN_CODE, problemApi, reportApi, validateIssueRecord } from './api/aiClient';
+import { useRef } from 'react';
 import { COMMON_TEXT, DASHBOARD_CONTENT, EDITOR_CONTENT, GUIDED_CONTENT, HELP_CONTENT, NEW_ISSUE_CONTENT, PRICING_CONTENT, PRICING_FEATURES, RECORDS_CONTENT, STATUS_CONTENT, SUBSCRIPTION_CONTENT } from './content/pages';
 import StructuredReportView, { ReportSummaryCard } from './reporting/StructuredReportView.jsx';
-import { buildStructuredReport } from './reporting/structuredReport.js';
+import { buildStructuredReport, serializeStructuredSection } from './reporting/structuredReport.js';
 import { exportReportFile } from './reporting/reportExport.js';
 
 const S = [
@@ -196,6 +197,10 @@ export default function App() {
   const [guide, setGuide] = useState({});
   const [guideRewrite, setGuideRewrite] = useState({});
   const [guidePrompts, setGuidePrompts] = useState({});
+  const [guideSectionDrafts, setGuideSectionDrafts] = useState({});
+  const [guideSectionOverrides, setGuideSectionOverrides] = useState({});
+  const [guideSupplements, setGuideSupplements] = useState({});
+  const [guideAutoSaveState, setGuideAutoSaveState] = useState('idle');
   const [guideBusy, setGuideBusy] = useState(false);
   const [rewriteBusy, setRewriteBusy] = useState(false);
   const [pending, setPending] = useState(null);
@@ -212,6 +217,7 @@ export default function App() {
   const [keepTags, setKeepTags] = useState(true);
   const [editorSection, setEditorSection] = useState('D1');
   const [search, setSearch] = useState('');
+  const guideAutoSaveKeyRef = useRef('');
   const t = COMMON_TEXT[lang];
   const dashboardText = DASHBOARD_CONTENT[lang];
   const newIssueText = NEW_ISSUE_CONTENT[lang];
@@ -232,9 +238,32 @@ export default function App() {
   const guideFlow = guidedText.steps || [];
   const currentGuide = guideFlow.find((item) => item.key === step) || guideFlow[0] || null;
   const currentGuidePrompt = guidePrompts[step] || null;
+  const currentGuideSection = currentGuide?.section || 'D1';
   const currentGuideIndex = guideFlow.findIndex((item) => item.key === step);
   const resolvedGuide = useMemo(() => mergeGuidedAnswers(guide, guideRewrite), [guide, guideRewrite]);
   const guideReview = useMemo(() => buildGuideReview({ stepKey: step, answer: resolvedGuide[step] || guide[step] || '', basic: draft, locale: lang }), [draft, guide, resolvedGuide, step, lang]);
+  const previewIssue = useMemo(() => createIssueRecord({
+    basic: { ...draft },
+    locale: lang,
+    mode: 'guided',
+    issueId: cur?.id,
+    createdAt: cur?.createdAt,
+    guidedAnswers: { ...resolvedGuide, [step]: String(guide[step] || resolvedGuide[step] || '').trim() },
+    title: draft.title || draft.issueDesc?.slice(0, 40) || t.untitled,
+  }), [cur?.createdAt, cur?.id, draft, guide, lang, resolvedGuide, step, t.untitled]);
+  const guidedPreviewIssue = useMemo(() => mergeGuideSectionDrafts(previewIssue), [previewIssue, guideSectionDrafts, guideSectionOverrides]);
+  const previewText = guideSectionDrafts[currentGuideSection] ?? serializeStructuredSection(buildStructuredReport(guidedPreviewIssue, lang, { keepTags }).sections.find((section) => section.code === currentGuideSection)) ?? previewIssue.sections?.[currentGuideSection] ?? cur?.sections?.[currentGuideSection] ?? '';
+  const currentSupplement = guideSupplements[currentGuideSection] || '';
+  const guideStrengths = useMemo(() => guideReview.checks.filter((item) => item.sev === 'success'), [guideReview]);
+  const guideNeedsWork = useMemo(() => guideReview.checks.filter((item) => item.sev === 'warning' || item.sev === 'info'), [guideReview]);
+  const guideMissing = useMemo(() => guideReview.checks.filter((item) => item.sev === 'blocker'), [guideReview]);
+  const guideAutoSaveLabel = ({
+    idle: guidedText.autoSaveIdle,
+    pending: guidedText.autoSavePending,
+    saving: guidedText.autoSaveSaving,
+    saved: guidedText.autoSaveSaved,
+    error: guidedText.autoSaveError,
+  }[guideAutoSaveState] || guidedText.autoSaveIdle);
   const hasGuidedDraft = Boolean(cur && (cur.status === 'guided' || Object.keys(cur.guided || {}).length));
   const rows = useMemo(() => {
     const keyword = deferredSearch.trim().toLowerCase();
@@ -286,6 +315,9 @@ export default function App() {
     })();
     return () => { dead = true; };
   }, [view, cur?.id, lang]);
+  useEffect(() => {
+    setGuideAutoSaveState('idle');
+  }, [step, cur?.id, view]);
 
   const nav = (value) => startTransition(() => setView(value));
   const note = (value) => setToast(value);
@@ -330,6 +362,21 @@ export default function App() {
       return next;
     });
   };
+  function mergeGuideSectionDrafts(item) {
+    if (!item) return item;
+    const draftEntries = Object.entries(guideSectionDrafts).filter(([, value]) => String(value || '').trim());
+    const sections = { ...(item.sections || {}) };
+    draftEntries.forEach(([code0, value]) => {
+      sections[code0] = value;
+    });
+    const overrideEntries = Object.entries(guideSectionOverrides).filter(([, value]) => value);
+    return {
+      ...item,
+      sections,
+      sectionOverrides: overrideEntries.length ? { ...(item.sectionOverrides || {}), ...Object.fromEntries(overrideEntries) } : (item.sectionOverrides || {}),
+      preview: buildSectionPreview(sections),
+    };
+  };
   const saveItem = (item) => {
     setItems((value) => {
       const list0 = Array.isArray(value) ? value : [];
@@ -342,6 +389,9 @@ export default function App() {
     setDraft0(cloneDraft(item.basic || {}));
     setGuide(item.guided || {});
     setGuideRewrite({});
+    setGuideSectionDrafts(item.sections || {});
+    setGuideSectionOverrides(item.sectionOverrides || {});
+    setGuideSupplements({});
     setStep('s0');
     nav('editor');
   };
@@ -351,6 +401,9 @@ export default function App() {
     setGuide({});
     setGuideRewrite({});
     setGuidePrompts({});
+    setGuideSectionDrafts({});
+    setGuideSectionOverrides({});
+    setGuideSupplements({});
     setPending(null);
     setStep('s0');
     nav('new-issue');
@@ -360,8 +413,11 @@ export default function App() {
       setCurId(item.id);
       setDraft0(cloneDraft(item.basic || {}));
       setGuide(item.guided || {});
+      setGuideSectionDrafts(item.sections || {});
+      setGuideSectionOverrides(item.sectionOverrides || {});
     }
     setGuideRewrite({});
+    setGuideSupplements({});
     setStep('s0');
     nav('guided');
   };
@@ -407,9 +463,13 @@ export default function App() {
       title: draft.title || draft.issueDesc?.slice(0, 40) || t.untitled,
     });
     item.updatedAt = Date.now();
+    item.sectionOverrides = { ...(old?.sectionOverrides || {}) };
     saveItem(item);
     setGuide(item.guided || {});
     setGuideRewrite({});
+    setGuideSectionDrafts(item.sections || {});
+    setGuideSectionOverrides(item.sectionOverrides || {});
+    setGuideSupplements({});
     setStep('s0');
     nav('guided');
     note(t.guidedDone);
@@ -460,43 +520,101 @@ export default function App() {
     setPending(null);
     await run(mode);
   };
-  const assemble = async (skipLogin) => {
-    if (!skipLogin && !gate({ kind: 'assemble' })) return;
+  const persistGuideStep = async ({ showToast = true, answerOverride = null, overrideSection = null, markAutoSaved = false } = {}) => {
+    if (!currentGuide) return;
+    const answer = String(answerOverride ?? previewText ?? resolvedGuide[currentGuide.key] ?? guide[currentGuide.key] ?? '').trim();
     try {
-      const response = await problemApi.assembleGuidedReport({ problemId: cur?.id, basic: draft, locale: lang, issueId: cur?.id, createdAt: cur?.createdAt, guidedAnswers: resolvedGuide });
-      const item = response.data;
-      if (cur?.createdAt) item.createdAt = cur.createdAt;
-      item.updatedAt = Date.now();
-      item.guided = { ...resolvedGuide };
-      saveItem(item);
-      nav('editor');
-      note(t.assembled);
+      await problemApi.saveGuidedStep({ problemId: cur?.id, stepCode: currentGuide.key, answer, locale: lang });
+      const baseItem = cur || createIssueRecord({
+        basic: { ...draft },
+        locale: lang,
+        mode: 'guided',
+        issueId: curId,
+        createdAt: Date.now(),
+        guidedAnswers: { ...resolvedGuide, [currentGuide.key]: answer },
+        title: draft.title || draft.issueDesc?.slice(0, 40) || t.untitled,
+      });
+      const nextOverrides = {
+        ...(baseItem.sectionOverrides || {}),
+        ...guideSectionOverrides,
+        ...(overrideSection ? { [currentGuideSection]: overrideSection } : {}),
+      };
+      const nextItem = mergeGuideSectionDrafts({
+        ...baseItem,
+        basic: { ...draft },
+        guided: { ...(baseItem.guided || {}), [currentGuide.key]: answer },
+        sectionOverrides: nextOverrides,
+        status: 'guided',
+        updatedAt: Date.now(),
+      });
+      saveItem(nextItem);
+      await reportApi.updateSection({ reportId: nextItem.id, sectionCode: currentGuideSection, content: answer });
+      if (markAutoSaved) {
+        guideAutoSaveKeyRef.current = `${currentGuide.key}:${answer}`;
+        setGuideAutoSaveState('saved');
+      }
+      if (showToast) note(t.currentStep);
+      return nextItem;
     } catch (error) {
-      fail('AI failed', error);
+      if (markAutoSaved) setGuideAutoSaveState('error');
+      fail('AI save failed', error);
+      return null;
     }
   };
   const saveGuideStep = async () => {
-    if (!currentGuide) return;
-    const answer = resolvedGuide[currentGuide.key] || guide[currentGuide.key] || '';
-    try {
-      await problemApi.saveGuidedStep({ problemId: cur?.id, stepCode: currentGuide.key, answer, locale: lang });
-      if (cur) saveItem({ ...cur, basic: { ...draft }, guided: { ...(cur.guided || {}), [currentGuide.key]: answer }, status: 'guided', updatedAt: Date.now() });
-      note(t.currentStep);
-    } catch (error) {
-      fail('AI save failed', error);
-    }
+    await persistGuideStep({ showToast: true });
+  };
+  const updateGuideSectionOverride = (nextSection) => {
+    if (!nextSection || !currentGuide) return;
+    const serialized = serializeStructuredSection(nextSection);
+    setGuideSectionOverrides((value) => ({ ...value, [currentGuideSection]: nextSection }));
+    setGuideSectionDrafts((value) => ({ ...value, [currentGuideSection]: serialized }));
+    setGuide((value) => ({ ...value, [step]: serialized }));
+    setGuideRewrite((value) => {
+      if (!value[step]) return value;
+      const nextValue = { ...value };
+      delete nextValue[step];
+      return nextValue;
+    });
+    setGuideAutoSaveState('saving');
+    void persistGuideStep({ showToast: false, answerOverride: serialized, overrideSection: nextSection, markAutoSaved: true });
+  };
+  const assemble = async (skipLogin) => {
+    if (!skipLogin && !gate({ kind: 'assemble' })) return;
+    const persisted = await persistGuideStep({ showToast: false });
+    if (!persisted) return;
+    nav('editor');
+    note(t.assembled);
   };
   const rewriteGuideStep = async () => {
     if (!currentGuide) return;
+    const supplement = String(currentSupplement || '').trim();
+    if (!supplement) {
+      note(guidedText.supplementEmpty);
+      return;
+    }
     setRewriteBusy(true);
     try {
-      const response = await problemApi.rewriteGuidedStep({ problemId: cur?.id, stepCode: currentGuide.key, answer: guide[currentGuide.key] || '', basic: draft, locale: lang });
+      const mergedAnswer = [previewText || resolvedGuide[currentGuide.key] || guide[currentGuide.key] || '', supplement].filter(Boolean).join('\n');
+      const response = await problemApi.rewriteGuidedStep({ problemId: cur?.id, stepCode: currentGuide.key, answer: mergedAnswer, basic: draft, locale: lang });
       const rewritten = String(response?.data?.answer || '').trim();
       if (!rewritten) {
         note(guidedText.rewriteFallback);
         return;
       }
+      setGuide((value) => ({ ...value, [currentGuide.key]: mergedAnswer }));
       setGuideRewrite((value) => ({ ...value, [currentGuide.key]: rewritten }));
+      setGuideSupplements((value) => ({ ...value, [currentGuideSection]: '' }));
+      setGuideSectionDrafts((value) => {
+        const nextValue = { ...value };
+        delete nextValue[currentGuideSection];
+        return nextValue;
+      });
+      setGuideSectionOverrides((value) => {
+        const nextValue = { ...value };
+        delete nextValue[currentGuideSection];
+        return nextValue;
+      });
       note(guidedText.rewriteDone);
     } catch (error) {
       fail('AI rewrite failed', error);
@@ -504,10 +622,16 @@ export default function App() {
       setRewriteBusy(false);
     }
   };
-  const jumpGuide = (direction) => {
+  const jumpGuide = async (direction) => {
     if (!guideFlow.length) return;
+    if (currentGuide && !await persistGuideStep({ showToast: false })) return;
     const nextIndex = Math.min(Math.max(currentGuideIndex + direction, 0), guideFlow.length - 1);
     setStep(guideFlow[nextIndex]?.key || step);
+  };
+  const selectGuideStep = async (stepCode) => {
+    if (stepCode === step) return;
+    if (currentGuide && !await persistGuideStep({ showToast: false })) return;
+    setStep(stepCode);
   };
   const setSec = (code0, value) => {
     if (!cur) return;
@@ -594,12 +718,168 @@ export default function App() {
     { label: t.location, value: draft.foundLocation || '--' },
     { label: t.risk, value: pick(RK, draft.riskLevel, lang) },
   ];
+  const guidedView = view === 'guided' ? (
+    <section className='workspace-grid guided-layout'>
+      <div className='card guided-side-card guided-panel-scroll'>
+        <div className='section-header'>
+          <div>
+            <div className='eyebrow'>{guidedText.pageEyebrow}</div>
+            <h2>{guidedText.basicInfoTitle}</h2>
+          </div>
+          <button className='button ghost' onClick={() => nav('new-issue')}>{t.back}</button>
+        </div>
+        <div className='guided-basic-grid top-gap'>
+          {basicInfoCards.map((item) => (
+            <div className='mini-stat-card' key={item.label}>
+              <span>{item.label}</span>
+              <strong>{item.value}</strong>
+            </div>
+          ))}
+        </div>
+        <div className='section-header top-gap'>
+          <div>
+            <div className='eyebrow'>{guidedText.pageEyebrow}</div>
+            <h3>{guidedText.stepsTitle}</h3>
+          </div>
+        </div>
+        <div className='step-list top-gap'>
+          {guideFlow.map((item, index) => (
+            <button key={item.key} className={`step-item ${item.key === step ? 'active' : ''}`} onClick={() => { void selectGuideStep(item.key); }}>
+              <span>{index + 1}</span>
+              <div>
+                <strong>{item.section}</strong>
+                <p>{item.title}</p>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className='card main-work-card guided-panel-scroll'>
+        <div className='section-header'>
+          <div>
+            <div className='eyebrow'>{currentGuide?.section || step}</div>
+            <h1>{currentGuide?.title || t.guided}</h1>
+            <p>{currentGuide?.description || guidedText.stepHelper}</p>
+          </div>
+        </div>
+        {guideBusy ? <div className='helper-inline top-gap'>{guidedText.loading}</div> : null}
+        <div className='guided-block top-gap'>
+          <div className='section-header'>
+            <div>
+              <div className='eyebrow'>{guidedText.promptTitle}</div>
+              <h3>{guidedText.promptTitle}</h3>
+            </div>
+          </div>
+          {currentGuidePrompt?.task ? (
+            <div className='helper-inline top-gap'>
+              <strong>{guidedText.promptTitle}</strong>
+              <br />
+              {currentGuidePrompt.task}
+            </div>
+          ) : null}
+          <div className='helper-strip top-gap'>
+            <div>
+              <strong>{guidedText.hintsTitle}</strong>
+              <div className='plain-list top-gap'>
+                {(currentGuide?.questions || []).map((question) => <div key={question}>{question}</div>)}
+              </div>
+            </div>
+            <div>
+              <strong>{guidedText.draftTitle}</strong>
+              <p className='muted'>{currentGuide?.draftHint || guidedText.d1Backfill}</p>
+            </div>
+          </div>
+        </div>
+        <div className='guided-block top-gap'>
+          <div className='section-header'>
+            <div>
+              <div className='eyebrow'>{guidedText.answerTitle}</div>
+              <h3>{currentGuideSection} {sectionTitle(currentGuideSection, lang)}</h3>
+              <p className='muted'>{guidedText.previewHint}</p>
+            </div>
+            <div className={`guided-inline-status ${guideAutoSaveState}`}>{guideAutoSaveLabel}</div>
+          </div>
+          <div className='guided-preview-shell top-gap'>
+            <div className='guided-preview-tip'>{guidedText.previewEditableHint}</div>
+            <StructuredReportView
+              issue={guidedPreviewIssue}
+              locale={lang}
+              keepTags={keepTags}
+              sectionCode={currentGuideSection}
+              editable
+              onSectionChange={updateGuideSectionOverride}
+            />
+          </div>
+        </div>
+        <div className='guided-block top-gap'>
+          <div className='section-header'>
+            <div>
+              <div className='eyebrow'>{guidedText.logicTitle}</div>
+              <h3>{guidedText.rewriteTitle}</h3>
+              <p className='muted'>{guideMissing.length ? guidedText.logicSubtitle : guidedText.logicPass}</p>
+            </div>
+          </div>
+          <div className='guided-review-grid top-gap'>
+            <div className='guided-review-column good'>
+              <div className='guided-review-head'>{guidedText.strengthsTitle}</div>
+              {guideStrengths.length ? guideStrengths.map((item) => (
+                <div className='guided-review-item good' key={`${step}-good-${item.t}`}>
+                  <strong>{item.t}</strong>
+                </div>
+              )) : <div className='guided-review-empty'>{lang === 'zh' ? '继续补充信息后，这里会显示已完成的亮点。' : 'Completed strengths will appear here after more details are added.'}</div>}
+            </div>
+            <div className='guided-review-column warn'>
+              <div className='guided-review-head'>{guidedText.improveTitle}</div>
+              {guideNeedsWork.length ? guideNeedsWork.map((item) => (
+                <div className='guided-review-item warn' key={`${step}-warn-${item.t}`}>
+                  <strong>{item.t}</strong>
+                  <p>{item.d}</p>
+                </div>
+              )) : <div className='guided-review-empty'>{lang === 'zh' ? '当前没有需要重点优化的黄色项。' : 'No medium-priority improvement items right now.'}</div>}
+            </div>
+            <div className='guided-review-column miss'>
+              <div className='guided-review-head'>{guidedText.missingTitle}</div>
+              {guideMissing.length ? guideMissing.map((item) => (
+                <div className='guided-review-item miss' key={`${step}-miss-${item.t}`}>
+                  <strong>{item.t}</strong>
+                  <p>{item.d}</p>
+                </div>
+              )) : <div className='guided-review-empty'>{lang === 'zh' ? '当前没有红色缺失项。' : 'No critical missing items right now.'}</div>}
+            </div>
+          </div>
+        </div>
+        <div className='guided-block top-gap'>
+          <div className='section-header'>
+            <div>
+              <div className='eyebrow'>{guidedText.suggestionTitle}</div>
+              <h3>{guidedText.supplementTitle}</h3>
+              <p className='muted'>{guidedText.supplementHelper}</p>
+            </div>
+            <button className='button secondary' onClick={rewriteGuideStep} disabled={rewriteBusy}>{rewriteBusy ? guidedText.rewriteBusy : guidedText.rewriteAction}</button>
+          </div>
+          <textarea className='top-gap guided-supplement-area' placeholder={guidedText.supplementPlaceholder} value={currentSupplement} onChange={(event) => setGuideSupplements((value) => ({ ...value, [currentGuideSection]: event.target.value }))} />
+          {guideReview.suggestions.length ? (
+            <div className='plain-list top-gap'>
+              {guideReview.suggestions.map((item) => <div className='helper-inline' key={item}>{item}</div>)}
+            </div>
+          ) : null}
+        </div>
+        <p className='muted top-gap'>{guidedText.reportSourceHint}</p>
+        <div className='hero-actions wrap-actions'>
+          <button className='button ghost' onClick={saveGuideStep}>{guidedText.saveCurrent}</button>
+          <button className='button ghost' onClick={() => { void jumpGuide(-1); }} disabled={currentGuideIndex <= 0}>{guidedText.prevStep}</button>
+          <button className='button ghost' onClick={() => { void jumpGuide(1); }} disabled={currentGuideIndex >= guideFlow.length - 1}>{guidedText.nextStep}</button>
+          <button className='button primary' onClick={() => assemble()}>{guidedText.assemble}</button>
+        </div>
+      </div>
+    </section>
+  ) : null;
 
   return <div className='app-shell'><div className='background-grid' /><header className='topbar'><button className='brand' onClick={() => nav('dashboard')}><div className='brand-mark'>8D</div><div><strong>{lang === 'zh' ? '8D问题解决AI助手' : '8D AI Copilot'}</strong><small>{lang === 'zh' ? '制造业问题解决工具' : 'Manufacturing issue-solving tool'}</small></div></button><nav className='topnav'><button className={`nav-button ${view === 'dashboard' ? 'nav-active' : ''}`} onClick={() => nav('dashboard')}>{t.home}</button><button className={`nav-button ${view === 'new-issue' ? 'nav-active' : ''}`} onClick={openFreshIssue}>{t.new}</button><button className={`nav-button ${view === 'records' ? 'nav-active' : ''}`} onClick={() => nav('records')}>{t.records}</button><button className={`nav-button ${view === 'pricing' ? 'nav-active' : ''}`} onClick={() => nav('pricing')}>{t.pricing}</button><button className={`nav-button ${view === 'help' ? 'nav-active' : ''}`} onClick={() => nav('help')}>{t.help}</button></nav><div className='header-actions'><button className='mini-panel' onClick={() => setLang((value) => value === 'zh' ? 'en' : 'zh')}>{t.language} <strong>{lang === 'zh' ? 'ZH' : 'EN'}</strong></button><button className='mini-panel' onClick={() => setTheme((value) => value === 'light' ? 'dark' : 'light')}>{theme === 'light' ? t.light : t.dark}</button><div className='plan-badge current-plan'>{t.plan}: {t[plan]}</div>{debug ? <div className='plan-badge debug-badge'>{t.debug}</div> : logged ? <button className='button ghost' onClick={() => setLogged(false)}>{t.logout}</button> : <button className='button primary' onClick={() => setLoginOpen(true)}>{t.login}</button>}</div></header><main className='page-shell'>
   {view === 'dashboard' && <div className='pricing-stack'><section className='card hero-card accent-card'><div className='hero-copy'><div className='eyebrow'>{dashboardText.eyebrow}</div><h1>{dashboardText.title}</h1><p>{dashboardText.description}</p><div className='hero-actions wrap-actions'><button className='button primary' onClick={openFreshIssue}>{t.genFull}</button><button className='button secondary' onClick={openFreshIssue}>{t.guided}</button></div>{debug ? <p className='helper-inline debug-text'>{dashboardText.debugHint}</p> : null}</div><div className='hero-metrics'><div className='stat-card'><div className='eyebrow'>{t.plan}</div><strong>{t[plan]}</strong></div><div className='stat-card'><div className='eyebrow'>{t.recent}</div><strong>{recent.length}</strong></div><div className='stat-card'><div className='eyebrow'>{t.quota}</div><strong>{`${t.full}: ${left('full')} / ${t.flow}: ${left('guided')}`}</strong></div></div></section><section className='dashboard-grid'><div className='card recent-card'><div className='section-header'><div><div className='eyebrow'>{dashboardText.recordsEyebrow}</div><h2>{t.recent}</h2></div><button className='link-button' onClick={() => nav('records')}>{t.allRecords}</button></div><div className='issue-list top-gap'>{recent.length ? recent.map((item) => <button className='issue-row' key={item.id} onClick={() => open(item)}><div><strong>{item.title}</strong><p>{item.basic.productName || item.basic.customer || '--'}</p></div><div className='issue-meta'><div className='status-pill'>{stat(item.status)}</div><small>{fmt(item.updatedAt, lang)}</small></div></button>) : <div className='empty-state'>{t.emptyRecords}</div>}</div></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{dashboardText.quotaEyebrow}</div><h2>{t.quota}</h2></div></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{t.full}</strong><br />{left('full')}</div><div className='helper-inline'><strong>{t.flow}</strong><br />{left('guided')}</div><div className='helper-inline'><strong>{t.pricing}</strong><br />{plan === 'pro' ? (lang === 'zh' ? '专业版按月刷新' : 'Resets monthly for Pro') : (lang === 'zh' ? '基础版试用' : 'Basic trial quota')}</div></div></div></section></div>}
   {view === 'new-issue' && <section className='workspace-grid single-column'><div className='page-heading'><div className='eyebrow'>{newIssueText.pageEyebrow}</div><h1>{t.newTitle}</h1></div><div className='card form-card'><div className='section-header'><div><h2>{t.natural}</h2><p className='muted'>{newIssueText.helper}</p></div><button className='button secondary' onClick={identify}>{t.identify}</button></div><textarea value={draft.naturalInput} onChange={(event) => setDraft({ naturalInput: event.target.value })} /></div><div className='card form-card'><div className='grid-two compact-gap'><Field label={t.title}><input value={draft.title} onChange={(event) => setDraft({ title: event.target.value })} /></Field><Field label={t.product}><input value={draft.productName} onChange={(event) => setDraft({ productName: event.target.value })} /></Field><Field label={t.part}><input value={draft.partNo} onChange={(event) => setDraft({ partNo: event.target.value })} /></Field><Field label={t.customer}><input value={draft.customer} onChange={(event) => setDraft({ customer: event.target.value })} /></Field><Field label={t.date}><input type='date' value={draft.foundDate} onChange={(event) => setDraft({ foundDate: event.target.value })} /></Field><Field label={t.location}><input value={draft.foundLocation} onChange={(event) => setDraft({ foundLocation: event.target.value })} /></Field><Field wide label={t.issue}><textarea value={draft.issueDesc} onChange={(event) => setDraft({ issueDesc: event.target.value })} /></Field><Field label={t.standard}><textarea value={draft.standardDesc} onChange={(event) => setDraft({ standardDesc: event.target.value })} /></Field><Field label={t.actual}><textarea value={draft.actualDesc} onChange={(event) => setDraft({ actualDesc: event.target.value })} /></Field><Field label={t.scope}><input value={draft.lotScope} onChange={(event) => setDraft({ lotScope: event.target.value })} /></Field><Field label={t.risk}><select value={draft.riskLevel} onChange={(event) => setDraft({ riskLevel: event.target.value })}>{RK.map((item) => <option key={item[0]} value={item[0]}>{pick(RK, item[0], lang)}</option>)}</select></Field><Field label={t.templateGroup}><select value={draft.templateGroup} onChange={(event) => setDraft({ templateGroup: event.target.value })}>{TM.map((item) => <option key={item[0]} value={item[0]}>{pick(TM, item[0], lang)}</option>)}</select></Field><Field label={t.contain}><textarea value={draft.containmentDesc} onChange={(event) => setDraft({ containmentDesc: event.target.value })} /></Field><Field label={t.cause}><textarea value={draft.clueDesc} onChange={(event) => setDraft({ clueDesc: event.target.value })} /></Field><Field wide label={t.action}><textarea value={draft.actionDesc} onChange={(event) => setDraft({ actionDesc: event.target.value })} /></Field></div><div className='helper-strip'><div><strong>{t.summary}</strong><p className='muted'>{draft.title || t.untitled}</p></div><div><strong>{t.risk}</strong><p className='muted'>{pick(RK, draft.riskLevel, lang)}</p></div><div><strong>{t.templateGroup}</strong><p className='muted'>{pick(TM, draft.templateGroup, lang)}</p></div></div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={saveDraft}>{t.save}</button><button className='button primary' onClick={() => req('full')}>{t.genFull}</button><button className='button secondary' onClick={() => req('guided')}>{t.guided}</button></div></div></section>}
   {view === 'info-gap' && <section className='card warning-card'><div className='page-heading'><div className='eyebrow'>{statusText.gapEyebrow}</div><h1>{t.gap}</h1></div><div className='plain-list top-gap'>{missing.map((item) => <div className='validation-item warning' key={item}><strong>{item}</strong></div>)}</div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={() => nav('new-issue')}>{t.back}</button><button className='button primary' onClick={cont}>{t.continue}</button></div></section>}
-  {view === 'guided' && <section className='workspace-grid guided-layout'><div className='card guided-side-card guided-panel-scroll'><div className='section-header'><div><div className='eyebrow'>{guidedText.pageEyebrow}</div><h2>{guidedText.basicInfoTitle}</h2></div><button className='button ghost' onClick={() => nav('new-issue')}>{t.back}</button></div><div className='guided-basic-grid top-gap'>{basicInfoCards.map((item) => <div className='mini-stat-card' key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div><div className='section-header top-gap'><div><div className='eyebrow'>{guidedText.pageEyebrow}</div><h3>{guidedText.stepsTitle}</h3></div></div><div className='step-list top-gap'>{guideFlow.map((item, index) => <button key={item.key} className={`step-item ${item.key === step ? 'active' : ''}`} onClick={() => setStep(item.key)}><span>{index + 1}</span><div><strong>{item.section}</strong><p>{item.title}</p></div></button>)}</div></div><div className='card main-work-card guided-panel-scroll'><div className='section-header'><div><div className='eyebrow'>{currentGuide?.section || step}</div><h1>{currentGuide?.title || t.guided}</h1><p>{currentGuide?.description || guidedText.stepHelper}</p></div></div>{guideBusy ? <div className='helper-inline top-gap'>{guidedText.loading}</div> : null}{currentGuidePrompt?.task ? <div className='helper-inline top-gap'><strong>{guidedText.promptTitle}</strong><br />{currentGuidePrompt.task}</div> : null}<div className='helper-strip top-gap'><div><strong>{guidedText.hintsTitle}</strong><div className='plain-list top-gap'>{(currentGuide?.questions || []).map((question) => <div key={question}>{question}</div>)}</div></div><div><strong>{guidedText.draftTitle}</strong><p className='muted'>{currentGuide?.draftHint || guidedText.d1Backfill}</p></div></div><div className='section-header top-gap'><div><div className='eyebrow'>{guidedText.answerTitle}</div><h3>{currentGuide?.section || step}</h3></div><button className='button secondary' onClick={rewriteGuideStep} disabled={rewriteBusy}>{rewriteBusy ? guidedText.rewriteBusy : guidedText.rewriteAction}</button></div><textarea className='top-gap' placeholder={currentGuide?.draftHint || guidedText.stepHelper} value={guide[step] || ''} onChange={(event) => { const next = event.target.value; setGuide((value) => ({ ...value, [step]: next })); setGuideRewrite((value) => { if (!value[step]) return value; const nextValue = { ...value }; delete nextValue[step]; return nextValue; }); }} /><div className='hero-actions wrap-actions'><button className='button ghost' onClick={saveGuideStep}>{guidedText.saveCurrent}</button><button className='button ghost' onClick={() => jumpGuide(-1)} disabled={currentGuideIndex <= 0}>{guidedText.prevStep}</button><button className='button ghost' onClick={() => jumpGuide(1)} disabled={currentGuideIndex >= guideFlow.length - 1}>{guidedText.nextStep}</button><button className='button primary' onClick={() => assemble()}>{guidedText.assemble}</button></div><div className='rewrite-card top-gap'><div className='section-header'><div><div className='eyebrow'>{guidedText.rewriteTitle}</div><h3>{guidedText.rewriteAction}</h3></div></div>{guideRewrite[step] ? <div className='preview-text top-gap'>{guideRewrite[step]}</div> : <div className='helper-inline top-gap'>{guidedText.rewriteFallback}</div>}<p className='muted top-gap'>{guidedText.reportSourceHint}</p></div></div><div className='card guided-review-card guided-panel-scroll'><div className='section-header'><div><div className='eyebrow'>{t.validation}</div><h3>{guidedText.logicTitle}</h3><p className='muted'>{guideReview.suggestions.length ? guidedText.logicSubtitle : guidedText.logicPass}</p></div></div><div className='validation-list top-gap'>{guideReview.checks.map((item) => <div className={`validation-item ${item.sev}`} key={`${step}-${item.t}`}><strong>{item.t}</strong><p>{item.d}</p></div>)}</div><div className='section-header top-gap'><div><div className='eyebrow'>{guidedText.suggestionTitle}</div><h3>{currentGuide?.section || step}</h3></div></div><div className='plain-list top-gap'>{guideReview.suggestions.length ? guideReview.suggestions.map((item) => <div className='helper-inline' key={item}>{item}</div>) : <div className='helper-inline'>{guidedText.logicPass}</div>}</div></div></section>}
+  {guidedView}
   {view === 'editor' && (cur ? <section className='workspace-grid editor-layout'><div className='card'><div className='page-heading'><div className='eyebrow'>{stat(cur.status)}</div><h1>{t.editor}</h1></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{cur.title}</strong><br />{cur.basic.productName || '--'}</div><div className='helper-inline'><strong>{t.updated}</strong><br />{fmt(cur.updatedAt, lang)}</div><div className='helper-inline'><strong>{t.risk}</strong><br />{pick(RK, cur.basic.riskLevel, lang)}</div></div><div className='hero-actions wrap-actions top-gap'><button className='button ghost' onClick={() => nav('new-issue')}>{t.back}</button>{hasGuidedDraft ? <button className='button secondary' onClick={() => enterGuided(cur)}>{guidedText.openGuided}</button> : null}<button className='button primary' onClick={() => setExportOpen(true)}>{t.export}</button></div><div className='section-header top-gap'><div><div className='eyebrow'>{editorText.previewEyebrow}</div><h3>{lang === 'zh' ? '报告摘要' : 'Report Summary'}</h3></div></div><ReportSummaryCard issue={cur} locale={lang} keepTags={keepTags} /></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{editorText.sectionEyebrow}</div><h2>{cur.title}</h2></div></div><div className='editor-section-tabs top-gap'>{S.map(([code0]) => <button key={code0} className={`segmented ${editorSection === code0 ? 'active' : ''}`} onClick={() => setEditorSection(code0)}>{code0}</button>)}</div><div className='editor-workspace top-gap'>{S.map(([code0]) => <div className={`editor-section-panel ${editorSection === code0 ? 'active' : ''}`} key={code0}><div className='section-card enhanced-section-card'><div className='section-header'><strong>{code0} {sectionTitle(code0, lang)}</strong></div><StructuredReportView issue={cur} locale={lang} keepTags={keepTags} sectionCode={code0} /></div></div>)}</div></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{t.validation}</div><h2>{t.validation}</h2></div></div><div className='validation-list top-gap'>{checks.length ? checks.map((item) => <div className={`validation-item ${item.sev}`} key={item.id}><strong>{item.t}</strong><p>{item.d}</p></div>) : <div className='helper-inline'>{editorText.validationOk}</div>}</div><div className='section-header top-gap'><div><div className='eyebrow'>{lang === 'zh' ? '优化建议' : 'Optimization'}</div><h3>{lang === 'zh' ? '优化清单' : 'Optimization Checklist'}</h3></div></div><div className='plain-list top-gap'>{optimizationItems.length ? optimizationItems.map((item) => <div className='helper-inline' key={item}>{item}</div>) : <div className='helper-inline'>{lang === 'zh' ? '当前未发现新增优化项。' : 'No additional optimization items at the moment.'}</div>}</div></div></section> : <section className='card empty-state'>{t.emptyOpen}</section>)}
   {view === 'pricing' && <div className='pricing-stack pricing-page'><section className='pricing-header'><div className='page-heading pricing-heading'><div className='eyebrow'>{pricingText.pageEyebrow}</div><h1>{t.pricingTitle}</h1><p>{upgradeWhy || pricingText.introFallback}</p></div></section><section className='pricing-grid pricing-hero-grid'>{['free', 'pro', 'enterprise'].map((key0) => <div className={`card plan-card pricing-tier ${plan === key0 ? 'featured' : ''}`} key={key0}>{key0 === 'pro' ? <div className='pricing-recommend'>{lang === 'zh' ? '推荐' : 'Recommended'}</div> : null}<div className='eyebrow'>{key0 === 'enterprise' ? (lang === 'zh' ? '团队版（预留）' : 'Team (Reserved)') : t[key0]}</div><h2>{key0 === 'enterprise' ? (lang === 'zh' ? '即将推出' : 'Coming Soon') : t[key0]}</h2><div className='price'>{lang === 'zh' ? P[key0].priceZh : P[key0].priceEn}</div><button className={`button ${key0 === 'pro' ? 'primary pricing-cta' : 'ghost pricing-cta'}`} onClick={() => sub(key0)}>{key0 === 'free' ? (lang === 'zh' ? '开始使用' : 'Get Started') : key0 === 'pro' ? t.upgrade : (lang === 'zh' ? '预约' : 'Reserve')}</button><ul className='plain-list pricing-list'>{planItems[key0].map((item) => <li key={item}>{item}</li>)}</ul></div>)}</section><section className='card compare-card'><div className='section-header'><div><div className='eyebrow'>{pricingText.comparisonEyebrow}</div><h2>{t.compare}</h2></div></div><div className='compare-table top-gap'><div className='compare-plan-row'><div className='compare-plan-spacer' /><div className='compare-plan-head free'>{t.free}</div><div className='compare-plan-head pro'>{t.pro}</div><div className='compare-plan-head enterprise'>{lang === 'zh' ? '团队版（预留）' : 'Team (Reserved)'}</div></div><div className='compare-row compare-head'><div>{t.feature}</div><div>{t.free}</div><div>{t.pro}</div><div>{lang === 'zh' ? '团队版（预留）' : 'Team (Reserved)'}</div></div>{PRICING_FEATURES.map((row) => <div className='compare-row' key={row[1]}><div>{lang === 'zh' ? row[0] : row[1]}</div><div><b>{qp(row[2].free)}</b></div><div><b>{qp(row[2].pro)}</b></div><div><b>{qp(row[2].enterprise)}</b></div></div>)}</div></section></div>}
   {view === 'subscription' && <section className='workspace-grid subscription-grid'><div className='card subscription-card'><div className='page-heading'><div className='eyebrow'>{subscriptionText.pageEyebrow}</div><h1>{t.subscribe}</h1></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{t.plan}</strong><br />{t[checkout]}</div><div className='helper-inline'><strong>{t.email}</strong><br />{email || '--'}</div></div></div><div className='card'><Field label={subscriptionText.billingCycleLabel}><select value={cycle} onChange={(event) => setCycle(event.target.value)}><option value='monthly'>{subscriptionText.monthly}</option><option value='yearly'>{subscriptionText.yearly}</option></select></Field><Field label={t.email}><input value={email} onChange={(event) => setEmail(event.target.value)} /></Field><div className='hero-actions wrap-actions top-gap'><button className='button ghost' onClick={() => nav('pricing')}>{t.cancel}</button><button className='button primary' onClick={doSub}>{t.confirmSub}</button></div></div></section>}

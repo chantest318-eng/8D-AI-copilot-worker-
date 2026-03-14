@@ -152,7 +152,15 @@ export function buildStructuredReport(issue, locale = 'zh', options = {}) {
   return {
     title: issue?.title || fallback(basic.title, locale, '未命名问题', 'Untitled issue'),
     meta: meta(issue, locale),
-    sections: sections(issue, locale, keepTags),
+    sections: sections(issue, locale, keepTags).map((section) => {
+      const override = issue?.sectionOverrides?.[section.code];
+      if (!override) return section;
+      return {
+        ...section,
+        ...override,
+        blocks: Array.isArray(override.blocks) ? override.blocks : section.blocks,
+      };
+    }),
     missingInformation: [
       !clean(basic.customer) && (zh(locale) ? '客户名称 / 项目 / 车型' : 'Customer / project / vehicle'),
       !clean(basic.productName) && (zh(locale) ? '产品名称' : 'Product name'),
@@ -166,6 +174,32 @@ export function buildStructuredReport(issue, locale = 'zh', options = {}) {
       !clean(issue?.sections?.D6) && (zh(locale) ? '改善后验证数据' : 'Post-action validation evidence'),
     ].filter(Boolean),
   };
+}
+
+export function serializeStructuredSection(section) {
+  if (!section) return '';
+  const out = [];
+  const summary = clean(section.summary);
+  if (summary) out.push(summary);
+  (section.blocks || []).forEach((block0) => {
+    if (block0.type === 'table') {
+      (block0.rows || []).forEach((row) => {
+        const line = (block0.columns || [])
+          .map((col) => `${col}: ${clean(row?.[col])}`)
+          .filter((item) => item && !item.endsWith(': '))
+          .join(' | ');
+        if (line) out.push(`${block0.title}: ${line}`);
+      });
+      return;
+    }
+    if (block0.type === 'list') {
+      (block0.items || []).map((item) => clean(item)).filter(Boolean).forEach((item) => out.push(item));
+      return;
+    }
+    const content = clean(block0.content);
+    if (content) out.push(content);
+  });
+  return out.join('\n').trim();
 }
 
 function esc(value) {

@@ -207,8 +207,8 @@ textarea { resize: vertical; min-height: 112px; }
 .feature-dots i.off { background: rgba(128,128,128,0.35); }
 .workspace-grid { display: grid; gap: 1rem; }
 .single-column { grid-template-columns: 1fr; }
-.guided-layout, .editor-layout { grid-template-columns: 0.9fr 1.45fr 0.9fr; }
-.guided-layout { align-items: start; }
+.guided-layout { grid-template-columns: 0.92fr 1.68fr; align-items: start; }
+.editor-layout { grid-template-columns: 0.9fr 1.45fr 0.9fr; }
 .page-heading { margin-bottom: 0.2rem; }
 .form-card .grid-two, .compact-gap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; }
 .span-two { grid-column: 1 / -1; }
@@ -646,8 +646,8 @@ textarea { resize: vertical; min-height: 112px; }
 }
 
 .guided-side-card,
-.guided-review-card,
-.rewrite-card {
+.main-work-card,
+.guided-block {
   align-self: start;
 }
 
@@ -663,11 +663,127 @@ textarea { resize: vertical; min-height: 112px; }
   gap: 0.75rem;
 }
 
-.rewrite-card {
+.guided-block {
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 1rem;
   background: var(--panel-strong);
+}
+
+.guided-preview-area {
+  min-height: 220px;
+}
+
+.guided-supplement-area {
+  min-height: 120px;
+}
+
+.guided-preview-shell {
+  border: 1px solid rgba(112, 102, 90, 0.16);
+  border-radius: 18px;
+  padding: 1rem;
+  background: linear-gradient(180deg, rgba(255,255,255,0.88), rgba(248,242,233,0.56));
+}
+
+.guided-preview-tip {
+  margin-bottom: 0.8rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.guided-inline-status {
+  border-radius: 999px;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid rgba(112, 102, 90, 0.18);
+  background: rgba(255,255,255,0.78);
+  color: var(--muted);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+.guided-inline-status.pending {
+  border-color: rgba(211, 153, 41, 0.3);
+  color: #9a6a11;
+}
+
+.guided-inline-status.saving {
+  border-color: rgba(57, 111, 173, 0.3);
+  color: #2a5d8f;
+}
+
+.guided-inline-status.saved {
+  border-color: rgba(57, 138, 92, 0.32);
+  color: #216e3f;
+}
+
+.guided-inline-status.error {
+  border-color: rgba(182, 70, 68, 0.32);
+  color: #a4403f;
+}
+
+.guided-review-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.guided-review-column {
+  border-radius: 18px;
+  padding: 0.95rem;
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 0.75rem;
+}
+
+.guided-review-column.good {
+  background: rgba(57, 138, 92, 0.08);
+  border-color: rgba(57, 138, 92, 0.28);
+}
+
+.guided-review-column.warn {
+  background: rgba(211, 153, 41, 0.08);
+  border-color: rgba(211, 153, 41, 0.28);
+}
+
+.guided-review-column.miss {
+  background: rgba(182, 70, 68, 0.08);
+  border-color: rgba(182, 70, 68, 0.28);
+}
+
+.guided-review-head {
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.guided-review-item,
+.guided-review-empty {
+  border-radius: 14px;
+  padding: 0.8rem 0.9rem;
+  background: rgba(255,255,255,0.72);
+  border: 1px solid rgba(112, 102, 90, 0.14);
+}
+
+.guided-review-item strong,
+.guided-review-empty {
+  display: block;
+}
+
+.guided-review-item p {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.guided-review-item.good strong {
+  color: #216e3f;
+}
+
+.guided-review-item.warn strong {
+  color: #9a6a11;
+}
+
+.guided-review-item.miss strong {
+  color: #a4403f;
 }
 
 .validation-item.success {
@@ -676,6 +792,9 @@ textarea { resize: vertical; min-height: 112px; }
 
 @media (max-width: 760px) {
   .guided-basic-grid {
+    grid-template-columns: 1fr;
+  }
+  .guided-review-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -828,6 +947,32 @@ textarea { resize: vertical; min-height: 112px; }
 
 .report-table tbody tr:nth-child(even) td {
   background: rgba(248, 242, 233, 0.42);
+}
+
+.report-cell-editable {
+  cursor: text;
+  transition: box-shadow 160ms ease, background 160ms ease;
+}
+
+.report-cell-editable:hover {
+  background: rgba(190, 106, 44, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(190, 106, 44, 0.22);
+}
+
+.report-inline-editor {
+  width: 100%;
+  min-height: 108px;
+  border: 1px solid rgba(190, 106, 44, 0.28);
+  border-radius: 12px;
+  padding: 0.7rem 0.8rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.6;
+  background: rgba(255,255,255,0.96);
+}
+
+.report-inline-editor.compact {
+  min-height: 72px;
 }
 
 .report-list {
