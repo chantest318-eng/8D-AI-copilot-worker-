@@ -1,5 +1,9 @@
+import { buildGuidedSteps, buildPromptById } from '../shared/promptRegistry.js';
+
 const DEFAULT_LOGIN_CODE = '246810';
 const DEFAULT_CF_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview';
+const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 const TEMPLATE_OPTIONS = [
   ['mfg', '制造业通用模板', 'Manufacturing General'],
@@ -39,49 +43,6 @@ const INFO_LABELS = {
     date: 'Found date',
     location: 'Found location',
     issue: 'Problem description',
-  },
-};
-
-const GUIDED_STEP_PROMPTS = {
-  s0: {
-    key: 'guided_team_local_v1',
-    scene: 'guided_team_setup',
-    task: '帮助用户建立 D1 团队配置，明确牵头人、参与角色、时间节点和协同节奏。',
-  },
-  s1: {
-    key: 'guided_problem_v1',
-    scene: 'guided_problem_definition',
-    task: '收集 D2 问题定义，包括现象、标准、偏差、发现地点和影响范围。',
-  },
-  s2: {
-    key: 'guided_containment_v1',
-    scene: 'guided_containment',
-    task: '收集 D3 临时围堵措施，明确对象、范围、责任人和完成时间。',
-  },
-  s3: {
-    key: 'guided_root_cause_v1',
-    scene: 'guided_root_cause',
-    task: '收集 D4 根因分析，区分发生原因与流出原因。',
-  },
-  s4: {
-    key: 'guided_action_v1',
-    scene: 'guided_corrective_action',
-    task: '收集 D5 永久纠正措施，并让措施与原因逐条对应。',
-  },
-  s5: {
-    key: 'guided_validation_v1',
-    scene: 'guided_validation',
-    task: '收集 D6 效果验证，包括指标、样本、周期和结果。',
-  },
-  s6: {
-    key: 'guided_prevention_v1',
-    scene: 'guided_prevention',
-    task: '收集 D7 防止再发措施，包括文件更新、培训、防错和横向展开。',
-  },
-  s7: {
-    key: 'guided_closure_v1',
-    scene: 'guided_closure',
-    task: '收集 D8 结案说明、未结事项和后续跟踪安排。',
   },
 };
 
@@ -298,18 +259,6 @@ function manualText(text, enabled) {
   return enabled ? wrapTag(text, '【待人工核实】') : cleanValue(text);
 }
 
-function resolvePromptMode(mode, promptContext = {}) {
-  const promptKey = String(promptContext?.promptKey || '').toLowerCase();
-  const scene = String(promptContext?.scene || '').toLowerCase();
-  if (promptKey.includes('complete') || promptKey.includes('full') || scene.includes('full')) {
-    return 'full';
-  }
-  if (promptKey.includes('strict') || promptKey.includes('template') || scene.includes('template')) {
-    return 'template';
-  }
-  return mode === 'guided' ? 'full' : mode;
-}
-
 function deriveCausePack(seed, zh) {
   if (/铆接/.test(seed)) {
     return zh
@@ -354,10 +303,10 @@ function joinSections(parts, zh) {
   return parts.filter(Boolean).join(zh ? '。 ' : ' ');
 }
 
-function buildSections(basic, locale, mode, guidedAnswers = {}, promptContext = {}) {
+function buildSections(basic, locale, mode, guidedAnswers = {}) {
   const normalized = normalizeLocale(locale);
   const zh = normalized === 'zh';
-  const resolvedMode = resolvePromptMode(mode, promptContext);
+  const resolvedMode = mode === 'guided' ? 'full' : mode;
   const fullReport = resolvedMode === 'full';
   const risk = pick(RISK_OPTIONS, basic.riskLevel, normalized);
   const template = pick(TEMPLATE_OPTIONS, basic.templateGroup, normalized);
@@ -454,11 +403,10 @@ function createIssueRecord({
   guidedAnswers = {},
   sections,
   title,
-  promptContext,
 }) {
   const normalized = normalizeLocale(locale);
   const normalizedBasic = enrichBasicInfo(basic, normalized);
-  const resolvedSections = sections || buildSections(normalizedBasic, normalized, mode, guidedAnswers, promptContext);
+  const resolvedSections = sections || buildSections(normalizedBasic, normalized, mode, guidedAnswers);
 
   return {
     id: issueId || `issue_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -538,55 +486,7 @@ function defaultProblemId(problemId) {
   return problemId || `problem_${Date.now()}`;
 }
 
-function buildLocalGuidedTeamPrompt(locale = 'zh') {
-  const zh = normalizeLocale(locale) === 'zh';
-  return {
-    key: 'guided_team_local_v1',
-    scene: 'guided_team_setup',
-    task: zh ? '帮助用户建立 D1 团队配置，明确牵头人、参与角色、时间节点和协同节奏。' : 'Build the D1 team setup with owner, roles, timing, and collaboration rhythm.',
-    systemPrompt: zh
-      ? '你是 8D 团队建立助手。请帮助用户形成清晰、克制、可执行的团队职责描述。'
-      : 'You are an 8D team-setup assistant. Help the user define team roles and ownership without overstating certainty.',
-    instructions: zh
-      ? '请明确 8D 负责人、参与职能、各角色职责、关键时间点和客户沟通接口。若信息不足，请显式标注待确认。'
-      : 'Clarify the 8D owner, participating functions, each role responsibility, milestone timing, and customer communication interface. Use pending wording when details are missing.',
-  };
-}
 
-function buildGuidedPrompt(stepCode, locale = 'zh') {
-  const zh = normalizeLocale(locale) === 'zh';
-  if (stepCode === 's0') {
-    return buildLocalGuidedTeamPrompt(locale);
-  }
-
-  const base = GUIDED_STEP_PROMPTS[stepCode];
-  if (!base) {
-    return {
-      key: `${stepCode}_local`,
-      scene: stepCode,
-      task: zh ? '补充当前步骤内容。' : 'Complete the current guided step.',
-    };
-  }
-
-  if (zh) {
-    return { ...base };
-  }
-
-  const englishTasks = {
-    s1: 'Collect a D2 problem statement with symptom, standard, deviation, location, and scope.',
-    s2: 'Collect D3 containment actions with object, scope, owner, and timing.',
-    s3: 'Collect D4 root cause analysis and separate occurrence cause from escape cause.',
-    s4: 'Collect D5 permanent corrective actions and map each action to a cause.',
-    s5: 'Collect D6 validation details including metric, sample, period, and result.',
-    s6: 'Collect D7 prevention actions such as document updates, training, poka-yoke, and horizontal deployment.',
-    s7: 'Collect D8 closure notes, open items, and follow-up arrangement.',
-  };
-
-  return {
-    ...base,
-    task: englishTasks[stepCode] || base.task,
-  };
-}
 
 function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
   const normalized = normalizeLocale(locale);
@@ -661,18 +561,6 @@ function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
   }
 }
 
-function buildGuidedSteps(locale = 'zh') {
-  return [
-    { stepCode: 's0', prompt: buildLocalGuidedTeamPrompt(locale) },
-    { stepCode: 's1', prompt: buildGuidedPrompt('s1', locale) },
-    { stepCode: 's2', prompt: buildGuidedPrompt('s2', locale) },
-    { stepCode: 's3', prompt: buildGuidedPrompt('s3', locale) },
-    { stepCode: 's4', prompt: buildGuidedPrompt('s4', locale) },
-    { stepCode: 's5', prompt: buildGuidedPrompt('s5', locale) },
-    { stepCode: 's6', prompt: buildGuidedPrompt('s6', locale) },
-    { stepCode: 's7', prompt: buildGuidedPrompt('s7', locale) },
-  ];
-}
 
 function extractJsonBlock(text) {
   if (!text || typeof text !== 'string') {
@@ -748,7 +636,59 @@ function hasAiBinding(env) {
   return Boolean(env?.AI && typeof env.AI.run === 'function');
 }
 
-function resolveAiModel(requestedModel, env) {
+function hasGeminiConfig(env) {
+  return Boolean(String(env?.GEMINI_API_KEY || '').trim());
+}
+
+function hasConfiguredProvider(provider, env) {
+  if (provider === 'cloudflare') {
+    return hasAiBinding(env);
+  }
+  if (provider === 'gemini') {
+    return hasGeminiConfig(env);
+  }
+  return false;
+}
+
+function normalizeProviderName(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (['cloudflare', 'cf', 'worker-ai', 'workers-ai', 'cloudflare-ai'].includes(normalized)) {
+    return 'cloudflare';
+  }
+  if (['gemini', 'google', 'google-ai'].includes(normalized)) {
+    return 'gemini';
+  }
+  return '';
+}
+
+function resolveProviderOrder(requestedProviders, requestedModel, env) {
+  if (Array.isArray(requestedProviders) && requestedProviders.length) {
+    return requestedProviders
+      .map(normalizeProviderName)
+      .filter(Boolean);
+  }
+
+  const cleaned = String(requestedModel || '').trim();
+  if (cleaned.startsWith('@cf/')) {
+    return ['cloudflare'];
+  }
+  if (cleaned.startsWith('gemini:') || cleaned.startsWith('models/gemini')) {
+    return ['gemini'];
+  }
+
+  const envOrder = String(env.AI_PROVIDER_ORDER || 'cloudflare,gemini')
+    .split(',')
+    .map(normalizeProviderName)
+    .filter(Boolean);
+
+  return envOrder.length ? envOrder : ['cloudflare', 'gemini'];
+}
+
+function hasAnyAiProvider(env, requestedProviders, requestedModel) {
+  return resolveProviderOrder(requestedProviders, requestedModel, env).some((provider) => hasConfiguredProvider(provider, env));
+}
+
+function resolveCloudflareModel(requestedModel, env) {
   const cleaned = String(requestedModel || '').trim();
   if (cleaned.startsWith('@cf/')) {
     return cleaned;
@@ -756,12 +696,32 @@ function resolveAiModel(requestedModel, env) {
   return String(env.CF_AI_MODEL || DEFAULT_CF_MODEL);
 }
 
-async function runAiJson({ env, requestedModel, systemPrompt, userPrompt }) {
+function resolveGeminiModel(requestedModel, env) {
+  const cleaned = String(requestedModel || '').trim();
+  if (cleaned.startsWith('gemini:')) {
+    return cleaned.slice('gemini:'.length).trim() || String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+  }
+  if (cleaned.startsWith('models/')) {
+    return cleaned.replace(/^models\//, '').trim() || String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+  }
+  if (cleaned && !cleaned.startsWith('@cf/')) {
+    return cleaned;
+  }
+  return String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+}
+
+function getGeminiEndpoint(env, requestedModel) {
+  const baseUrl = String(env.GEMINI_BASE_URL || DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, '');
+  const model = resolveGeminiModel(requestedModel, env).replace(/^models\//, '');
+  return `${baseUrl}/${model}:generateContent`;
+}
+
+async function runCloudflareAiJson({ env, requestedModel, systemPrompt, userPrompt }) {
   if (!hasAiBinding(env)) {
     throw new Error('Cloudflare AI binding is not available.');
   }
 
-  const aiResult = await env.AI.run(resolveAiModel(requestedModel, env), {
+  const aiResult = await env.AI.run(resolveCloudflareModel(requestedModel, env), {
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
@@ -772,77 +732,77 @@ async function runAiJson({ env, requestedModel, systemPrompt, userPrompt }) {
   const parsed = parseAiJsonResponse(rawText);
 
   if (!parsed.ok) {
-    throw new Error(`AI returned non-JSON content: ${rawText.slice(0, 240)}`);
+    throw new Error(`Cloudflare AI returned non-JSON content: ${rawText.slice(0, 240)}`);
   }
 
   return parsed.data;
 }
 
-function buildReportAiPrompts({ basic, guidedAnswers = {}, locale = 'zh', mode = 'full' }) {
-  const zh = normalizeLocale(locale) === 'zh';
-  const modeText = mode === 'template'
-    ? (zh ? '严格模式，只使用已确认事实，缺失处用【待确认】。' : 'Strict mode. Use only confirmed facts and mark gaps with [Pending confirmation].')
-    : (zh ? '完整草案模式，可合理补全，但推断内容必须保守。' : 'Complete draft mode. You may fill gaps conservatively.');
+async function runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt }) {
+  if (!hasGeminiConfig(env)) {
+    throw new Error('Gemini API key is not configured.');
+  }
 
-  return {
-    systemPrompt: zh
-      ? '你是制造业 8D 报告助手。输出必须是可直接编辑的 JSON，不要输出解释文字。'
-      : 'You are a manufacturing 8D report assistant. Output editable JSON only, with no commentary.',
-    userPrompt: [
-      modeText,
-      zh ? '请直接输出 JSON，结构如下：{"title":"","sections":{"D1":"","D2":"","D3":"","D4":"","D5":"","D6":"","D7":"","D8":""}}。' : 'Return JSON in this shape: {"title":"","sections":{"D1":"","D2":"","D3":"","D4":"","D5":"","D6":"","D7":"","D8":""}}.',
-      zh ? '每个 section 都必须是字符串，语言跟随 locale。' : 'Every section value must be a string in the requested locale.',
-      zh ? 'D4 要区分发生原因和流出原因，D5-D7 要有可执行动作。' : 'D4 must separate occurrence and escape causes; D5-D7 must include actionable items.',
-      'Input JSON:',
-      JSON.stringify({ basic, guidedAnswers, locale, mode }, null, 2),
-    ].join('\n\n'),
-  };
+  const response = await fetch(getGeminiEndpoint(env, requestedModel), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-goog-api-key': String(env.GEMINI_API_KEY),
+    },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemPrompt }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: userPrompt }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Gemini request failed (${response.status}): ${detail.slice(0, 240)}`);
+  }
+
+  const result = await response.json();
+  const rawText = normalizeAiText(result?.candidates?.[0]?.content?.parts?.map((item) => item?.text || '').join('\n') || result);
+  const parsed = parseAiJsonResponse(rawText);
+
+  if (!parsed.ok) {
+    throw new Error(`Gemini returned non-JSON content: ${rawText.slice(0, 240)}`);
+  }
+
+  return parsed.data;
 }
 
-function buildGuidedRewriteAiPrompts({ stepCode, answer, basic, locale = 'zh' }) {
-  const zh = normalizeLocale(locale) === 'zh';
-  return {
-    systemPrompt: zh
-      ? '你是 8D 引导步骤润色助手。只返回 JSON，不要解释。'
-      : 'You are an 8D guided-step rewriting assistant. Return JSON only.',
-    userPrompt: [
-      zh ? '请把当前步骤答案整理成更专业、更适合 8D 的一段文本。' : 'Rewrite the current step into a cleaner, more professional 8D-ready paragraph.',
-      zh ? '返回 JSON：{"answer":""}。' : 'Return JSON: {"answer":""}.',
-      'Input JSON:',
-      JSON.stringify({ stepCode, answer, basic, locale }, null, 2),
-    ].join('\n\n'),
-  };
+async function runAiJson({ env, requestedModel, requestedProviders, systemPrompt, userPrompt }) {
+  const providers = resolveProviderOrder(requestedProviders, requestedModel, env);
+  const errors = [];
+
+  for (const provider of providers) {
+    try {
+      if (provider === 'cloudflare') {
+        return await runCloudflareAiJson({ env, requestedModel, systemPrompt, userPrompt });
+      }
+      if (provider === 'gemini') {
+        return await runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt });
+      }
+    } catch (error) {
+      errors.push(`${provider}: ${error.message}`);
+    }
+  }
+
+  throw new Error(errors.join(' | ') || 'No AI provider is available.');
 }
 
-function buildParagraphAiPrompts({ sectionCode, issue, locale = 'zh' }) {
-  const zh = normalizeLocale(locale) === 'zh';
-  return {
-    systemPrompt: zh
-      ? '你是 8D 段落改写助手。保持事实不变，只优化表达。返回 JSON。'
-      : 'You are an 8D paragraph rewriter. Preserve facts and only improve phrasing. Return JSON.',
-    userPrompt: [
-      zh ? '请只重写当前 section 内容，语气更清晰专业，不要扩写过度。' : 'Rewrite only the selected section content with clearer professional wording and no unnecessary expansion.',
-      zh ? '返回 JSON：{"content":""}。' : 'Return JSON: {"content":""}.',
-      'Input JSON:',
-      JSON.stringify({ sectionCode, currentContent: issue?.sections?.[sectionCode] || '', issue, locale }, null, 2),
-    ].join('\n\n'),
-  };
-}
 
-function buildValidationAiPrompts({ issue, locale = 'zh' }) {
-  const zh = normalizeLocale(locale) === 'zh';
-  return {
-    systemPrompt: zh
-      ? '你是制造业 8D 逻辑审查助手。只返回 JSON。'
-      : 'You are a manufacturing 8D logic reviewer. Return JSON only.',
-    userPrompt: [
-      zh ? '请检查 8D 报告中的结构缺口、逻辑薄弱点和高风险表述。' : 'Review the 8D report for structural gaps, weak logic, and risky claims.',
-      zh ? '返回 JSON：{"findings":[{"id":"","sev":"blocker|warning|info","t":"","d":""}]}' : 'Return JSON: {"findings":[{"id":"","sev":"blocker|warning|info","t":"","d":""}]}',
-      'Input JSON:',
-      JSON.stringify({ issue, locale }, null, 2),
-    ].join('\n\n'),
-  };
-}
 
 function normalizeSectionMap(value) {
   const fallback = Object.fromEntries(SECTION_CODES.map(([code]) => [code, '']));
@@ -918,16 +878,16 @@ async function buildReportResponse({ env, body, mode }) {
     issueId: body?.issueId,
     createdAt: body?.createdAt,
     guidedAnswers,
-    promptContext: { promptKey: body?.promptKey, scene: body?.scene },
   });
 
   let item = fallbackItem;
-  if (hasAiBinding(env)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
     try {
-      const aiPrompts = buildReportAiPrompts({ basic: normalizedBasic, guidedAnswers, locale, mode });
+      const aiPrompts = buildPromptById('report_full_v4', { basic: normalizedBasic, guidedAnswers, locale, mode });
       const aiData = await runAiJson({
         env,
         requestedModel: body?.model,
+        requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
       });
@@ -945,7 +905,6 @@ async function buildReportResponse({ env, body, mode }) {
         guidedAnswers,
         title: cleanValue(aiData?.title) || fallbackItem.title,
         sections: mergedSections,
-        promptContext: { promptKey: body?.promptKey, scene: body?.scene },
       });
     } catch {}
   }
@@ -987,12 +946,13 @@ async function handleRewriteGuidedStep(env, problemId, stepCode, body) {
     locale,
   });
 
-  if (hasAiBinding(env)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
     try {
-      const aiPrompts = buildGuidedRewriteAiPrompts({ stepCode, answer: body?.answer || '', basic: normalizedBasic, locale });
+      const aiPrompts = buildPromptById('guided_rewrite_v3', { stepCode, answer: body?.answer || '', basic: normalizedBasic, locale });
       const aiData = await runAiJson({
         env,
         requestedModel: body?.model,
+        requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
       });
@@ -1012,12 +972,13 @@ async function handleValidateReport(env, reportId, body) {
   const locale = normalizeLocale(body?.locale);
   let findings = validateIssueRecord(body?.issue, locale);
 
-  if (hasAiBinding(env)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
     try {
-      const aiPrompts = buildValidationAiPrompts({ issue: body?.issue, locale });
+      const aiPrompts = buildPromptById('report_validate_v3', { issue: body?.issue, locale });
       const aiData = await runAiJson({
         env,
         requestedModel: body?.model,
+        requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
       });
@@ -1054,32 +1015,6 @@ async function handleUpdateSection(reportId, sectionCode, body) {
   });
 }
 
-async function handleRegenerateParagraph(env, reportId, paragraphId, body) {
-  const locale = normalizeLocale(body?.locale);
-  const sectionCode = body?.sectionCode;
-  let content = String(body?.issue?.sections?.[sectionCode] || '');
-
-  if (hasAiBinding(env) && sectionCode) {
-    try {
-      const aiPrompts = buildParagraphAiPrompts({ sectionCode, issue: body?.issue, locale });
-      const aiData = await runAiJson({
-        env,
-        requestedModel: body?.model,
-        systemPrompt: aiPrompts.systemPrompt,
-        userPrompt: aiPrompts.userPrompt,
-      });
-      content = String(aiData?.content || aiData?.rewrittenParagraph || '').trim() || content;
-    } catch {}
-  }
-
-  return jsonResponse({
-    ok: true,
-    reportId,
-    paragraphId,
-    data: { content },
-  });
-}
-
 async function handleBillingPlan() {
   return jsonResponse({
     ok: true,
@@ -1109,6 +1044,11 @@ async function routeApi(request, env, url) {
       ok: true,
       service: '8d-ai-copilot-worker',
       aiBound: hasAiBinding(env),
+      providers: {
+        cloudflare: hasAiBinding(env),
+        gemini: hasGeminiConfig(env),
+      },
+      providerOrder: resolveProviderOrder([], '', env),
     });
   }
 
@@ -1149,11 +1089,6 @@ async function routeApi(request, env, url) {
     return handleInfoCheck(infoCheckMatch[1], body);
   }
 
-  const generateMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/generate$/);
-  if (request.method === 'POST' && generateMatch) {
-    return buildReportResponse({ env, body: { ...body, problemId: generateMatch[1] }, mode: 'template' });
-  }
-
   const completeGenerateMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/complete-generate$/);
   if (request.method === 'POST' && completeGenerateMatch) {
     return buildReportResponse({ env, body: { ...body, problemId: completeGenerateMatch[1] }, mode: 'full' });
@@ -1187,11 +1122,6 @@ async function routeApi(request, env, url) {
   const validateMatch = url.pathname.match(/^\/api\/reports\/([^/]+)\/validate$/);
   if (request.method === 'POST' && validateMatch) {
     return handleValidateReport(env, validateMatch[1], body);
-  }
-
-  const regenerateMatch = url.pathname.match(/^\/api\/reports\/([^/]+)\/paragraphs\/([^/]+)\/regenerate$/);
-  if (request.method === 'POST' && regenerateMatch) {
-    return handleRegenerateParagraph(env, regenerateMatch[1], regenerateMatch[2], body);
   }
 
   if (request.method === 'GET' && url.pathname === '/api/billing/plan') {
@@ -1230,3 +1160,4 @@ export default {
     }
   },
 };
+

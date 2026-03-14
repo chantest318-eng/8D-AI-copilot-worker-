@@ -1,5 +1,5 @@
-﻿import { getGuidedStepPrompt, getPrompt, getPromptBundle } from '../prompts/index.js';
-import { AI_RUNTIME, apiRoutes, buildApiUrl, getAiModel, shouldUseRemoteApi } from '../config/aiRuntime.js';
+import { AI_MODELS, AI_RUNTIME, apiRoutes, buildApiUrl, getAiModel, getAiProviders, shouldUseRemoteApi } from '../config/aiRuntime.js';
+import { buildGuidedStepPrompt as buildSharedGuidedStepPrompt, getPromptCatalog } from '../../shared/promptRegistry.js';
 
 export const DEFAULT_LOGIN_CODE = AI_RUNTIME.debugLoginCode;
 
@@ -259,18 +259,6 @@ function manualText(text, enabled) {
   return enabled ? wrapTag(text, "\u3010\u5f85\u4eba\u5de5\u6838\u5b9e\u3011") : cleanValue(text);
 }
 
-function resolvePromptMode(mode, promptContext = {}) {
-  const promptKey = String(promptContext?.promptKey || "").toLowerCase();
-  const scene = String(promptContext?.scene || "").toLowerCase();
-  if (promptKey.includes("complete") || promptKey.includes("full") || scene.includes("full")) {
-    return "full";
-  }
-  if (promptKey.includes("strict") || promptKey.includes("template") || scene.includes("template")) {
-    return "template";
-  }
-  return mode === "guided" ? "full" : mode;
-}
-
 function deriveCausePack(seed, zh) {
   if (/\u94c6\u63a5/.test(seed)) {
     return zh
@@ -314,10 +302,10 @@ function joinSections(parts, zh) {
   return parts.filter(Boolean).join(zh ? "\u3002 " : " ");
 }
 
-function buildSections(basic, locale, mode, guidedAnswers = {}, promptContext = {}) {
+function buildSections(basic, locale, mode, guidedAnswers = {}) {
   const normalized = normalizeLocale(locale);
   const zh = normalized === "zh";
-  const resolvedMode = resolvePromptMode(mode, promptContext);
+  const resolvedMode = mode === "guided" ? "full" : mode;
   const fullReport = resolvedMode === "full";
   const risk = pick(RISK_OPTIONS, basic.riskLevel, normalized);
   const template = pick(TEMPLATE_OPTIONS, basic.templateGroup, normalized);
@@ -400,11 +388,10 @@ export function createIssueRecord({
   guidedAnswers = {},
   sections,
   title,
-  promptContext,
 }) {
   const normalized = normalizeLocale(locale);
   const normalizedBasic = enrichBasicInfo(basic, normalized);
-  const resolvedSections = sections || buildSections(normalizedBasic, normalized, mode, guidedAnswers, promptContext);
+  const resolvedSections = sections || buildSections(normalizedBasic, normalized, mode, guidedAnswers);
   return {
     id: issueId || `issue_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     createdAt: createdAt || Date.now(),
@@ -473,21 +460,6 @@ function getMissingFields(basic, labels, locale = 'zh') {
 
 function defaultProblemId(problemId) {
   return problemId || `problem_${Date.now()}`;
-}
-
-function buildLocalGuidedTeamPrompt(locale = 'zh') {
-  const zh = normalizeLocale(locale) === 'zh';
-  return {
-    key: 'guided_team_local_v1',
-    scene: 'guided_team_setup',
-    task: zh ? '帮助用户建立 D1 团队配置，明确牵头人、参与角色、时间节点和协同节奏。' : 'Build the D1 team setup with owner, roles, timing, and collaboration rhythm.',
-    systemPrompt: zh
-      ? '你是 8D 团队建立助手。请帮助用户形成清晰、克制、可执行的团队职责描述。'
-      : 'You are an 8D team-setup assistant. Help the user define team roles and ownership without overstating certainty.',
-    instructions: zh
-      ? '请明确 8D 负责人、参与职能、各角色职责、关键时间点和客户沟通接口。若信息不足，请显式标注待确认。'
-      : 'Clarify the 8D owner, participating functions, each role responsibility, milestone timing, and customer communication interface. Use pending wording when details are missing.',
-  };
 }
 
 function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
@@ -593,44 +565,51 @@ export const authApi = {
   },
 };
 
+function getLocalGuidedPrompt(stepCode, locale = 'zh') {
+  return buildSharedGuidedStepPrompt(stepCode, locale);
+}
+
+function buildGuidedStepList(locale = 'zh') {
+  return ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7'].map((stepCode) => ({
+    stepCode,
+    prompt: getLocalGuidedPrompt(stepCode, locale),
+  }));
+}
+
+function buildAiRequestBody(feature, payload = {}) {
+  const providers = getAiProviders(feature);
+  const requestBody = {
+    ...payload,
+    model: getAiModel(feature),
+  };
+  if (providers.length) {
+    requestBody.providers = providers;
+  }
+  return requestBody;
+}
+
 export const problemApi = {
   async identifyBasics({ text, locale = 'zh' }) {
-    const prompt = getPrompt('identifyBasics', locale);
     if (shouldUseRemoteApi('identifyBasics')) {
       return request(apiRoutes.createProblem, {
         method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('identifyBasics'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
-          naturalInput: text,
-        }),
+        body: JSON.stringify(buildAiRequestBody('identifyBasics', { naturalInput: text, locale })),
       });
     }
 
     return {
       ok: true,
-      promptKey: prompt?.key,
-      prompt,
       data: enrichBasicInfo({ naturalInput: text }, locale),
     };
   },
 
   async checkInfo({ problemId, basic, locale = 'zh', labels }) {
-    const prompt = getPrompt('infoCheck', locale);
     const resolvedProblemId = defaultProblemId(problemId);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('infoCheck')) {
       return request(apiRoutes.checkProblemInfo(resolvedProblemId), {
         method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('infoCheck'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
-          basic: normalizedBasic,
-        }),
+        body: JSON.stringify(buildAiRequestBody('infoCheck', { basic: normalizedBasic, locale })),
       });
     }
 
@@ -638,8 +617,6 @@ export const problemApi = {
     return {
       ok: true,
       problemId: resolvedProblemId,
-      promptKey: prompt?.key,
-      prompt,
       data: {
         missingFields,
         canGenerate: missingFields.length === 0,
@@ -647,64 +624,25 @@ export const problemApi = {
     };
   },
 
-  async generateTemplate({ problemId, basic, locale = 'zh', issueId, createdAt, guidedAnswers = {} }) {
-    const prompt = getPrompt('generateTemplate', locale);
-    const resolvedProblemId = defaultProblemId(problemId);
-    const normalizedBasic = enrichBasicInfo(basic, locale);
-    if (shouldUseRemoteApi('generateTemplate')) {
-      return request(apiRoutes.generateTemplate(resolvedProblemId), {
-        method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('generateTemplate'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
-          basic: normalizedBasic,
-          guidedAnswers,
-        }),
-      });
-    }
-
-    return {
-      ok: true,
-      problemId: resolvedProblemId,
-      promptKey: prompt?.key,
-      prompt,
-      data: createIssueRecord({
-        basic: normalizedBasic,
-        locale,
-        mode: 'template',
-        issueId,
-        createdAt,
-        guidedAnswers,
-        promptContext: { promptKey: prompt?.key, scene: prompt?.scene },
-      }),
-    };
-  },
-
   async generateFullReport({ problemId, basic, locale = 'zh', issueId, createdAt, guidedAnswers = {} }) {
-    const prompt = getPrompt('generateFullReport', locale);
     const resolvedProblemId = defaultProblemId(problemId);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('generateFullReport')) {
       return request(apiRoutes.generateFullReport(resolvedProblemId), {
         method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('generateFullReport'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
+        body: JSON.stringify(buildAiRequestBody('generateFullReport', {
           basic: normalizedBasic,
+          locale,
+          issueId,
+          createdAt,
           guidedAnswers,
-        }),
+        })),
       });
     }
 
     return {
       ok: true,
       problemId: resolvedProblemId,
-      promptKey: prompt?.key,
-      prompt,
       data: createIssueRecord({
         basic: normalizedBasic,
         locale,
@@ -712,7 +650,6 @@ export const problemApi = {
         issueId,
         createdAt,
         guidedAnswers,
-        promptContext: { promptKey: prompt?.key, scene: prompt?.scene },
       }),
     };
   },
@@ -727,27 +664,17 @@ export const problemApi = {
     return {
       ok: true,
       problemId: resolvedProblemId,
-      promptBundle: { ...getPromptBundle(locale).guidedSteps, s0: buildLocalGuidedTeamPrompt(locale) },
-      data: [
-        { stepCode: 's0', prompt: buildLocalGuidedTeamPrompt(locale) },
-        { stepCode: 's1', prompt: getGuidedStepPrompt('s1', locale) },
-        { stepCode: 's2', prompt: getGuidedStepPrompt('s2', locale) },
-        { stepCode: 's3', prompt: getGuidedStepPrompt('s3', locale) },
-        { stepCode: 's4', prompt: getGuidedStepPrompt('s4', locale) },
-        { stepCode: 's5', prompt: getGuidedStepPrompt('s5', locale) },
-        { stepCode: 's6', prompt: getGuidedStepPrompt('s6', locale) },
-        { stepCode: 's7', prompt: getGuidedStepPrompt('s7', locale) },
-      ],
+      promptBundle: Object.fromEntries(buildGuidedStepList(locale).map((item) => [item.stepCode, item.prompt])),
+      data: buildGuidedStepList(locale),
     };
   },
 
   async saveGuidedStep({ problemId, stepCode, answer, locale = 'zh' }) {
     const resolvedProblemId = defaultProblemId(problemId);
-    const prompt = stepCode === 's0' ? buildLocalGuidedTeamPrompt(locale) : getGuidedStepPrompt(stepCode, locale);
     if (shouldUseRemoteApi('saveGuidedStep') && stepCode !== 's0') {
       return request(apiRoutes.saveGuidedStep(resolvedProblemId, stepCode), {
         method: 'POST',
-        body: JSON.stringify({ model: getAiModel('saveGuidedStep'), answer, promptKey: prompt?.key, scene: prompt?.scene, prompt }),
+        body: JSON.stringify({ answer, locale }),
       });
     }
 
@@ -755,27 +682,21 @@ export const problemApi = {
       ok: true,
       problemId: resolvedProblemId,
       stepCode,
-      promptKey: prompt?.key,
-      prompt,
       data: { answer },
     };
   },
 
   async rewriteGuidedStep({ problemId, stepCode, answer, basic, locale = 'zh' }) {
     const resolvedProblemId = defaultProblemId(problemId);
-    const prompt = stepCode === 's0' ? buildLocalGuidedTeamPrompt(locale) : getGuidedStepPrompt(stepCode, locale);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('rewriteGuidedStep')) {
       return request(apiRoutes.rewriteGuidedStep(resolvedProblemId, stepCode), {
         method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('rewriteGuidedStep'),
+        body: JSON.stringify(buildAiRequestBody('rewriteGuidedStep', {
           answer,
           basic: normalizedBasic,
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
-        }),
+          locale,
+        })),
       });
     }
 
@@ -783,8 +704,6 @@ export const problemApi = {
       ok: true,
       problemId: resolvedProblemId,
       stepCode,
-      promptKey: prompt?.key,
-      prompt,
       data: {
         answer: buildLocalGuidedRewrite({ stepCode, answer, basic: normalizedBasic, locale }),
       },
@@ -792,28 +711,24 @@ export const problemApi = {
   },
 
   async assembleGuidedReport({ problemId, basic, locale = 'zh', issueId, createdAt, guidedAnswers = {} }) {
-    const prompt = getPrompt('guidedAssemble', locale);
     const resolvedProblemId = defaultProblemId(problemId);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('assembleGuidedReport')) {
       return request(apiRoutes.assembleGuided(resolvedProblemId), {
         method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('assembleGuidedReport'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
+        body: JSON.stringify(buildAiRequestBody('assembleGuidedReport', {
           basic: normalizedBasic,
+          locale,
+          issueId,
+          createdAt,
           guidedAnswers,
-        }),
+        })),
       });
     }
 
     return {
       ok: true,
       problemId: resolvedProblemId,
-      promptKey: prompt?.key,
-      prompt,
       data: createIssueRecord({
         basic: normalizedBasic,
         locale,
@@ -821,7 +736,6 @@ export const problemApi = {
         issueId,
         createdAt,
         guidedAnswers,
-        promptContext: { promptKey: prompt?.key, scene: prompt?.scene },
       }),
     };
   },
@@ -829,25 +743,19 @@ export const problemApi = {
 
 export const reportApi = {
   async validate({ reportId, issue, locale = 'zh' }) {
-    const prompt = getPrompt('validateReport', locale);
     if (shouldUseRemoteApi('validateReport')) {
       return request(apiRoutes.validateReport(reportId || issue?.id || defaultProblemId()), {
         method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('validateReport'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
+        body: JSON.stringify(buildAiRequestBody('validateReport', {
           issue,
-        }),
+          locale,
+        })),
       });
     }
 
     return {
       ok: true,
       reportId: reportId || issue?.id,
-      promptKey: prompt?.key,
-      prompt,
       data: validateIssueRecord(issue, locale),
     };
   },
@@ -865,34 +773,6 @@ export const reportApi = {
       reportId,
       sectionCode,
       data: { content },
-    };
-  },
-
-  async regenerateParagraph({ reportId, paragraphId, sectionCode, issue, locale = 'zh' }) {
-    const prompt = getPrompt('regenerateParagraph', locale);
-    if (shouldUseRemoteApi('regenerateParagraph')) {
-      return request(apiRoutes.regenerateParagraph(reportId, paragraphId), {
-        method: 'POST',
-        body: JSON.stringify({
-          model: getAiModel('regenerateParagraph'),
-          promptKey: prompt?.key,
-          scene: prompt?.scene,
-          prompt,
-          sectionCode,
-          issue,
-        }),
-      });
-    }
-
-    return {
-      ok: true,
-      reportId,
-      paragraphId,
-      promptKey: prompt?.key,
-      prompt,
-      data: {
-        content: issue?.sections?.[sectionCode] || '',
-      },
     };
   },
 };
@@ -934,7 +814,10 @@ export function getAiRuntimeInfo() {
     useRemoteApi: AI_RUNTIME.useRemoteApi,
     apiBase: AI_RUNTIME.apiBaseUrl,
     provider: AI_RUNTIME.provider,
-    promptBundle: getPromptBundle('zh'),
+    providers: AI_RUNTIME.providers,
+    gemini: AI_RUNTIME.gemini,
+    models: AI_MODELS,
+    promptCatalog: getPromptCatalog(),
   };
 }
 
