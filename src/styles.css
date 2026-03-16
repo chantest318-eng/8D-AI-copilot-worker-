@@ -373,6 +373,46 @@ textarea { resize: vertical; min-height: 112px; }
   color: #11b77b;
   font-weight: 900;
 }
+.pricing-actions-center {
+  justify-content: center;
+}
+.inline-select {
+  width: auto;
+  min-width: 92px;
+  padding: 0.45rem 0.65rem;
+  border-radius: 999px;
+}
+.pricing-note {
+  text-align: center;
+  margin: 0;
+}
+.pricing-status-card {
+  padding: 1.1rem 1.2rem;
+}
+.billing-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+.billing-switcher .segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.billing-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.46rem;
+  border-radius: 999px;
+  background: rgba(228,110,46,0.14);
+  color: var(--accent-strong);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.enterprise-tier {
+  border-color: rgba(92, 67, 199, 0.28);
+  box-shadow: 0 18px 38px rgba(92, 67, 199, 0.1);
+}
 .pricing-recommend {
   position: absolute;
   top: -20px;
@@ -480,6 +520,26 @@ textarea { resize: vertical; min-height: 112px; }
   border-radius: 18px;
   padding: 1rem;
   background: var(--panel-strong);
+}
+.plain-list,
+.ordered-list {
+  margin: 0;
+  padding-left: 1.15rem;
+}
+.ordered-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.faq-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0.9rem 1rem;
+  background: rgba(255,255,255,0.42);
+}
+.faq-card p {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  line-height: 1.7;
 }
 .records-list .button,
 .plan-card .button { min-width: 130px; }
@@ -687,6 +747,19 @@ textarea { resize: vertical; min-height: 112px; }
   border-radius: 18px;
   padding: 1rem;
   background: linear-gradient(180deg, rgba(255,255,255,0.88), rgba(248,242,233,0.56));
+}
+
+.guided-preview-empty {
+  min-height: 180px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed rgba(112, 102, 90, 0.25);
+  border-radius: 14px;
+  background: rgba(255,255,255,0.62);
+  padding: 1rem;
+  line-height: 1.7;
 }
 
 .guided-preview-tip {

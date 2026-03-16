@@ -127,8 +127,8 @@ function getGuidedStepExpectation(stepCode, locale = 'zh') {
       ? '必须体现跨职能团队、角色/岗位/姓名/联系方式/部门/职责/RACI，以及 Champion、Team Leader、SME、Recorder、现场代表、会议频率和升级机制。'
       : 'Show a cross-functional team with role/title/name/contact/department/responsibility/RACI plus Champion, Team Leader, SME, Recorder, site representative, cadence, and escalation.',
     s1: zh
-      ? '只能写事实，必须量化，至少覆盖一句话问题定义、5W2H、范围边界、OK vs NOK、Is / Is Not 和风险影响。'
-      : 'Use facts only and quantify them. Cover one-sentence definition, 5W2H, scope boundary, OK vs NOK, Is / Is Not, and risk impact.',
+      ? '只能写事实，必须量化，至少覆盖一句话问题定义、Who / What / Where / When / Which / How / How many、范围边界、OK vs NOK、Is / Is Not 和风险影响。'
+      : 'Use facts only and quantify them. Cover one-sentence definition, Who / What / Where / When / Which / How / How many, scope boundary, OK vs NOK, Is / Is Not, and risk impact.',
     s2: zh
       ? '聚焦止血，不要写永久措施。至少覆盖原材料、WIP、成品、在途、客户库存、供应商库存、Clean Point、责任人、日期、状态和剩余风险。'
       : 'Focus on stopping the bleed, not permanent fixes. Cover raw material, WIP, FG, transit, customer stock, supplier stock, clean point, owner, dates, status, and residual risk.',
@@ -151,7 +151,387 @@ function getGuidedStepExpectation(stepCode, locale = 'zh') {
   return map[stepCode] || (zh ? '按 8D 要求输出当前步骤。' : 'Output the current step in a proper 8D format.');
 }
 
+const GUIDED_SECTION_PROMPT_DEFS = {
+  s1: {
+    generateId: 'guided_d2_generate_v1',
+    reviewId: 'guided_d2_review_v1',
+    generateTags: ['worker', 'guided', 'd2', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd2', 'review', 'json'],
+    zhLabel: 'D2 问题描述',
+    enLabel: 'D2 Problem Description',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D2输入信息】生成 D2 问题描述预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D2 problem-description preview from the basic problem information and D2 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      '只能写事实，不能提前写原因和措施',
+      '缺失信息写“待补充/待确认”',
+      '优先量化输出标准值、实测值、数量、比例、时间段、地点、客户、批次',
+      '不输出 D1、D3-D8 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D2 预览区的正文字符串：',
+      '1. 一句话问题定义',
+      '2. 问题结构（Who / What / Where / When / Which / How / How many）',
+      '3. 问题边界/范围',
+      '4. OK vs NOK',
+      '5. Is / Is Not',
+      '6. 风险影响说明',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D2报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D2 report content only.',
+    zhReviewRules: [
+      '只审核 D2',
+      '检查事实性、量化程度、Who / What / Where / When / Which / How / How many、范围边界、OK/NOK、Is/Is Not、风险影响',
+      '不能把原因或措施混入 D2',
+      '不瞎编，建议仅限 D2 优化',
+    ],
+  },
+  s2: {
+    generateId: 'guided_d3_generate_v1',
+    reviewId: 'guided_d3_review_v1',
+    generateTags: ['worker', 'guided', 'd3', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd3', 'review', 'json'],
+    zhLabel: 'D3 临时遏制措施',
+    enLabel: 'D3 Interim Containment',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D3输入信息】生成 D3 临时遏制措施预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D3 interim-containment preview from the basic problem information and D3 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      'D3 目标是止血，不是永久解决',
+      '缺失信息写“待补充/待确认”',
+      '必须覆盖排查范围、遏制动作、Clean Point、客户风险和剩余风险',
+      '不输出 D1-D2、D4-D8 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D3 预览区的正文字符串：',
+      '1. 全链路排查与隔离矩阵（原材料/WIP/成品/在途/客户库存/供应商库存）',
+      '2. 临时措施清单（措施、责任人、计划日期、实际日期、状态、有效性验证）',
+      '3. Clean Point / Break Point',
+      '4. 当前客户风险是否受控',
+      '5. 剩余风险说明',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D3报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D3 report content only.',
+    zhReviewRules: [
+      '只审核 D3',
+      '检查全供应链覆盖、止血思路、有效性验证、断点、客户风险和剩余风险',
+      '不能把培训或提醒写成主要遏制措施',
+      '不瞎编，建议仅限 D3 优化',
+    ],
+  },
+  s3: {
+    generateId: 'guided_d4_generate_v1',
+    reviewId: 'guided_d4_review_v1',
+    generateTags: ['worker', 'guided', 'd4', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd4', 'review', 'json'],
+    zhLabel: 'D4 根本原因分析与验证',
+    enLabel: 'D4 Root Cause Analysis and Verification',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D4输入信息】生成 D4 根本原因分析与验证预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D4 root-cause analysis preview from the basic problem information and D4 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      '必须区分发生原因、逃逸原因、系统原因',
+      '缺失信息写“待补充/待确认”或【待验证】',
+      '不能把“员工失误/培训不足”写成最终根因',
+      '不输出 D1-D3、D5-D8 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D4 预览区的正文字符串：',
+      '1. 发生原因',
+      '2. 逃逸原因',
+      '3. 系统原因',
+      '4. 鱼骨图逻辑（文字版）',
+      '5. 5Why 或等价逻辑链',
+      '6. 根因验证矩阵（原因、验证方法、验证数据/事实、结论、置信度）',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D4报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D4 report content only.',
+    zhReviewRules: [
+      '只审核 D4',
+      '检查发生原因、逃逸原因、系统原因、分析逻辑、验证方法和验证证据',
+      '不能停留在猜测或“操作员失误”',
+      '不瞎编，建议仅限 D4 优化',
+    ],
+  },
+  s4: {
+    generateId: 'guided_d5_generate_v1',
+    reviewId: 'guided_d5_review_v1',
+    generateTags: ['worker', 'guided', 'd5', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd5', 'review', 'json'],
+    zhLabel: 'D5 选择并验证永久纠正措施',
+    enLabel: 'D5 Permanent Corrective Actions',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D5输入信息】生成 D5 永久纠正措施预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D5 permanent-action preview from the basic problem information and D5 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      '每个真因至少对应一条永久措施',
+      '优先硬措施：防错、结构优化、参数锁定、联锁、检具、控制点',
+      '培训/提醒只能作为辅助措施',
+      '不输出 D1-D4、D6-D8 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D5 预览区的正文字符串：',
+      '1. 原因-措施映射表',
+      '2. 备选方案比较表',
+      '3. 永久措施清单（对应原因、责任人、计划日期、实际日期、状态）',
+      '4. 验证方式与验收标准',
+      '5. 副作用/风险分析',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D5报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D5 report content only.',
+    zhReviewRules: [
+      '只审核 D5',
+      '检查原因-措施映射、硬措施优先、方案比较、责任人、日期、验收标准和副作用风险',
+      '不能只有培训或口头提醒',
+      '不瞎编，建议仅限 D5 优化',
+    ],
+  },
+  s5: {
+    generateId: 'guided_d6_generate_v1',
+    reviewId: 'guided_d6_review_v1',
+    generateTags: ['worker', 'guided', 'd6', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd6', 'review', 'json'],
+    zhLabel: 'D6 实施并验证永久纠正措施',
+    enLabel: 'D6 Implementation and Validation',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D6输入信息】生成 D6 实施与验证预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D6 implementation-and-validation preview from the basic problem information and D6 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      '必须有实施动作、实施证据、前后数据对比、样本量和验证周期',
+      '缺失验证数据时必须写明“阶段性确认，不可结案”',
+      '要体现 D3 是否可撤销及副作用/新风险',
+      '不输出 D1-D5、D7-D8 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D6 预览区的正文字符串：',
+      '1. 实施动作表（动作、责任人、计划日期、实际日期、状态、实施证据）',
+      '2. 验证结果表（验证对象、样本量、验证周期、改善前、改善后、结论）',
+      '3. 是否具备量产/市场确认条件',
+      '4. D3 措施是否可撤销',
+      '5. 是否存在副作用或新风险',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D6报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D6 report content only.',
+    zhReviewRules: [
+      '只审核 D6',
+      '检查实施动作、证据、前后数据、样本量、验证周期、D3撤销判断和副作用监控',
+      '不能只有“已实施”结论',
+      '不瞎编，建议仅限 D6 优化',
+    ],
+  },
+  s6: {
+    generateId: 'guided_d7_generate_v1',
+    reviewId: 'guided_d7_review_v1',
+    generateTags: ['worker', 'guided', 'd7', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd7', 'review', 'json'],
+    zhLabel: 'D7 预防再发生',
+    enLabel: 'D7 Prevent Recurrence',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D7输入信息】生成 D7 预防再发生预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D7 prevention preview from the basic problem information and D7 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      'D7 是系统固化，不是重复 D6',
+      '必须体现文件更新、横向展开、防错/联锁/报警、知识沉淀和长期监控标准',
+      '若没有系统文件更新，要明确写出闭环不足',
+      '不输出 D1-D6、D8 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D7 预览区的正文字符串：',
+      '1. 文件更新清单（文件、更新内容、版本/修订状态、责任人、状态）',
+      '2. 横向展开表（对象、原因、行动、状态）',
+      '3. 防错/联锁/报警机制',
+      '4. 经验共享/质量警报/知识沉淀',
+      '5. 长期监控标准',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D7报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D7 report content only.',
+    zhReviewRules: [
+      '只审核 D7',
+      '检查文件更新、横向展开、防错机制、质量警报和长期监控标准',
+      '不能只停留在培训或提醒',
+      '不瞎编，建议仅限 D7 优化',
+    ],
+  },
+  s7: {
+    generateId: 'guided_d8_generate_v1',
+    reviewId: 'guided_d8_review_v1',
+    generateTags: ['worker', 'guided', 'd8', 'section-generate', 'json'],
+    reviewTags: ['worker', 'guided', 'd8', 'review', 'json'],
+    zhLabel: 'D8 团队认可与结案',
+    enLabel: 'D8 Team Recognition and Closure',
+    zhGenerateSystem: '你是资深制造业质量专家。请根据【问题基础信息】和【D8输入信息】生成 D8 团队认可与结案预览。',
+    enGenerateSystem: 'You are a senior manufacturing quality expert. Generate the D8 closure preview from the basic problem information and D8 input.',
+    zhGenerateRules: [
+      '只基于输入，不瞎编',
+      '没有长期验证数据不得正式结案',
+      '必须体现结案检查表、观察期结果、Lessons Learned、团队认可和签核结论',
+      '缺失信息写“待补充/待确认”',
+      '不输出 D1-D7 内容',
+    ],
+    zhGenerateBody: [
+      '请围绕以下结构输出为一个适合直接写入 D8 预览区的正文字符串：',
+      '1. 结案检查表（检查项、状态、证据、责任人）',
+      '2. 观察期/冷却期结果',
+      '3. Lessons Learned',
+      '4. 团队认可/表彰建议',
+      '5. 最终签核结论',
+    ],
+    zhReviewSystem: '你是资深制造业质量专家。请审核【D8报告内容】。',
+    enReviewSystem: 'You are a senior manufacturing quality expert. Review the D8 report content only.',
+    zhReviewRules: [
+      '只审核 D8',
+      '检查观察期、无复发证据、结案检查表、Lessons Learned、团队认可和签核结论',
+      '无长期验证数据不得判定正式结案',
+      '不瞎编，建议仅限 D8 优化',
+    ],
+  },
+};
+
+function buildGuidedSectionGenerateEntry(def, stepCode) {
+  return {
+    id: def.generateId,
+    tags: def.generateTags,
+    api: 'POST /api/problems/:id/guided-steps/:stepCode/generate',
+    build({ input = '', basic, currentSection = '', locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      return withMeta(this, {
+        systemPrompt: zh ? def.zhGenerateSystem : def.enGenerateSystem,
+        userPrompt: [
+          zh ? `请生成 ${def.zhLabel} 的报告预览。` : `Generate the report preview for ${def.enLabel}.`,
+          zh ? `适用步骤：${getGuidedStepLabel(stepCode, locale)}` : `Applicable step: ${getGuidedStepLabel(stepCode, locale)}.`,
+          ...(zh ? def.zhGenerateRules.map((item) => `- ${item}`) : ['- Use only the provided input and facts.', '- Do not fabricate evidence.', '- Keep the output scoped to this step only.']),
+          ...(zh ? def.zhGenerateBody : ['Return the current step report body only.']),
+          zh ? '返回 JSON：{"content":""}。其中 content 为适合直接写入本步骤报告预览的正文字符串。' : 'Return JSON: {"content":""}. The content must be ready to write into the current step preview.',
+          'Input JSON:',
+          JSON.stringify({ stepCode, input, currentSection, basic, locale }, null, 2),
+        ].join('\n\n'),
+      });
+    },
+  };
+}
+
+function buildGuidedSectionReviewEntry(def, stepCode) {
+  return {
+    id: def.reviewId,
+    tags: def.reviewTags,
+    api: 'POST /api/problems/:id/guided-steps/:stepCode/review',
+    build({ reportContent = '', locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      return withMeta(this, {
+        systemPrompt: zh ? def.zhReviewSystem : def.enReviewSystem,
+        userPrompt: [
+          ...(zh ? def.zhReviewRules.map((item) => `- ${item}`) : ['- Review this step only.', '- Do not fabricate.', '- Keep suggestions scoped to this step.']),
+          zh ? `请返回 JSON：
+{
+  "审核结论":{"是否可进入下一步":"","说明":""},
+  "做得好的点":[""],
+  "主要问题":[""],
+  "建议措施表":[{"问题点":"","建议":"","优先级":"","责任角色":""}],
+  "建议补充信息清单":[""]
+}` : 'Return JSON: {"reviewConclusion":{"canProceed":"","note":""},"goodPoints":[""],"mainIssues":[""],"actions":[{"issue":"","suggestion":"","priority":"","ownerRole":""}],"missingInfo":[""]}',
+          zh ? `审核对象：${def.zhLabel}` : `Review target: ${def.enLabel}`,
+          'Input:',
+          String(reportContent || ''),
+        ].join('\n\n'),
+      });
+    },
+  };
+}
+
+function buildGuidedSectionPromptEntries() {
+  return Object.fromEntries(
+    Object.entries(GUIDED_SECTION_PROMPT_DEFS).flatMap(([stepCode, def]) => [
+      [def.generateId, buildGuidedSectionGenerateEntry(def, stepCode)],
+      [def.reviewId, buildGuidedSectionReviewEntry(def, stepCode)],
+    ]),
+  );
+}
+
+export function getGuidedGeneratePromptId(stepCode) {
+  if (stepCode === 's0') return 'guided_d1_generate_v1';
+  return GUIDED_SECTION_PROMPT_DEFS[stepCode]?.generateId || 'guided_section_generate_v1';
+}
+
+export function getGuidedReviewPromptId(stepCode) {
+  if (stepCode === 's0') return 'guided_d1_review_v1';
+  return GUIDED_SECTION_PROMPT_DEFS[stepCode]?.reviewId || null;
+}
+
 export const PROMPT_REGISTRY = {
+  identify_basics_v1: {
+    id: 'identify_basics_v1',
+    tags: ['worker', 'intake', 'identify-basics', 'json', 'cloudflare-primary', 'gemini-fallback'],
+    api: 'POST /api/problems',
+    build({ naturalInput = '', locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      return withMeta(this, {
+        systemPrompt: zh
+          ? '你是拥有20年经验的制造业质量工程师。请从输入的问题自然描述中提取8D基础信息。'
+          : 'You are an 8D issue-intake assistant. Extract structured basic information from the user input. Return valid JSON only and leave uncertain fields empty.',
+        userPrompt: [
+          zh
+            ? `要求：
+1. 只基于原文提取，不得瞎编。
+2. 原文未提及的信息，填写“未提及”或“待确认”。
+3. 用专业质量语言整理内容，但不得改变原意。
+4. 风险等级必须给出判断依据。
+5. 根因线索只能写“线索”，不能写成已确认根因。
+6. 建议动作只能写“下一步补充或核查动作”，不能写完整整改方案。
+7. 输出必须为JSON。
+
+字段：
+- 问题标题
+- 产品名称
+- 料号/零件号
+- 客户/线体/项目
+- 发现日期
+- 发现地点
+- 问题描述
+- 标准要求
+- 实际结果
+- 影响范围/批次
+- 风险等级
+- 临时遏制线索
+- 模板分组
+- 根因线索
+- 建议动作
+- 缺失信息清单
+
+请返回 JSON，字段名固定为：
+{"问题标题":"","产品名称":"","料号/零件号":"","客户/线体/项目":"","发现日期":"","发现地点":"","问题描述":"","标准要求":"","实际结果":"","影响范围/批次":"","风险等级":{"等级":"","判断依据":""},"临时遏制线索":"","模板分组":"","根因线索":"","建议动作":"","缺失信息清单":[]}`
+            : 'Extract the basic fields from the issue description and return JSON: {"title":"","productName":"","partNo":"","customer":"","foundDate":"","foundLocation":"","issueDesc":"","standardDesc":"","actualDesc":"","lotScope":"","containmentDesc":"","clueDesc":"","riskLevel":"","templateGroup":""}.',
+          zh
+            ? '补充规则：模板分组尽量映射为 mfg / auto / elec / cust 之一；如原文无法明确判断，可填写“待确认”。日期尽量整理为 YYYY-MM-DD；若无法确定，保留原文或填写“待确认”。'
+            : 'Rules: 1. issueDesc must stay factual; 2. riskLevel must be one of normal / major / safety / line_stop / customer_escalation; 3. templateGroup must be one of mfg / auto / elec / cust; 4. Normalize dates to YYYY-MM-DD when possible; 5. Return empty strings for missing fields.',
+          'Input:',
+          String(naturalInput || ''),
+        ].join('\n\n'),
+      });
+    },
+  },
+  info_check_v1: {
+    id: 'info_check_v1',
+    tags: ['worker', 'intake', 'info-check', 'json', 'cloudflare-primary', 'gemini-fallback'],
+    api: 'POST /api/problems/:id/info-check',
+    build({ basic, locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      return withMeta(this, {
+        systemPrompt: zh
+          ? '你是制造业 8D 问题信息完整性审查助手。请根据当前基础信息判断是否已具备进入 8D 生成的最低条件。只返回合法 JSON。'
+          : 'You are an 8D information-completeness reviewer. Determine whether the current basic information is sufficient to proceed. Return valid JSON only.',
+        userPrompt: [
+          zh
+            ? '请检查当前基础信息是否足够生成高质量 8D。返回 JSON：{"missingFields":[""],"canGenerate":true,"notes":[""]}。'
+            : 'Check whether the current basic information is sufficient for generating a high-quality 8D. Return JSON: {"missingFields":[""],"canGenerate":true,"notes":[""]}.',
+          zh
+            ? '最低必须检查：标题、发现日期、发现地点、问题描述、标准要求、实际异常、影响范围。若问题描述中已带相关事实，可据此判断为基本满足。missingFields 使用简体中文字段名。'
+            : 'At minimum check: title, found date, found location, issue description, standard, actual, and impacted scope. missingFields should contain human-readable field names.',
+          'Input JSON:',
+          JSON.stringify({ basic, locale }, null, 2),
+        ].join('\n\n'),
+      });
+    },
+  },
   report_full_v4: {
     id: 'report_full_v4',
     tags: ['worker', 'full-report', 'd1-d8', 'json', 'cloudflare-primary', 'gemini-fallback'],
@@ -184,7 +564,7 @@ export const PROMPT_REGISTRY = {
 统一要求：
 1. 不允许胡编乱造；信息不足时必须显式标注【合理假设】、【待验证】、【待补充】。
 2. D1 必须体现跨职能团队、角色/岗位/姓名/联系方式/部门/职责/RACI，以及 Champion、Team Leader、SME、Recorder、现场代表和沟通机制。
-3. D2 只能写事实，不能提前写原因和措施；必须体现一句话问题定义、5W2H、边界范围、OK vs NOK、Is / Is Not、风险影响。
+3. D2 只能写事实，不能提前写原因和措施；必须体现一句话问题定义、Who / What / Where / When / Which / How / How many、边界范围、OK vs NOK、Is / Is Not、风险影响。
 4. D3 必须覆盖原材料、WIP、成品库存、在途物资、客户库存、供应商库存，包含临时措施清单、Clean Point / Break Point、客户风险和剩余风险。
 5. D4 必须区分发生原因、逃逸原因、系统原因，给出鱼骨/5Why逻辑和根因验证矩阵。
 6. D5 每个真因至少对应一条永久措施，优先硬措施；培训/提醒只能作为辅助措施。
@@ -252,6 +632,39 @@ export const PROMPT_REGISTRY = {
       });
     },
   },
+  guided_d1_generate_v1: {
+    id: 'guided_d1_generate_v1',
+    tags: ['worker', 'guided', 'd1', 'section-generate', 'json'],
+    api: 'POST /api/problems/:id/guided-steps/:stepCode/generate',
+    build({ input = '', basic, locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      return withMeta(this, {
+        systemPrompt: zh
+          ? '你是资深制造业质量专家。根据【问题基础信息】和【D1输入信息】生成 D1 团队建立预览。'
+          : 'You are a senior manufacturing quality expert. Generate the D1 team-setup preview from the basic problem information and the D1 input.',
+        userPrompt: [
+          zh
+            ? `要求：
+- 只基于输入，不瞎编
+- 缺失信息写“待补充/待确认”
+- 不输出分析意见
+- 不输出D2-D8
+
+请输出 JSON，结构为：
+{
+  "问题归属判断":{"类型":"","牵头部门":"","参与部门":[""],"依据":""},
+  "团队建立说明":"",
+  "D1团队表":[{"角色":"","部门岗位":"","姓名":"","联系方式":"","必要性":"","职责":"","RACI":"","备注":""}],
+  "沟通机制":{"Leader":"","Champion":"","启动会":"","频率":"","升级机制":""},
+  "信息完整性说明":""
+}`
+            : 'Return JSON only with ownership judgement, team setup note, D1 team table, communication mechanism, and information completeness statement.',
+          'Input JSON:',
+          JSON.stringify({ basic, d1Input: input, locale }, null, 2),
+        ].join('\n\n'),
+      });
+    },
+  },
   guided_section_generate_v1: {
     id: 'guided_section_generate_v1',
     tags: ['worker', 'guided', 'section-generate', 'json', 'analysis'],
@@ -284,6 +697,39 @@ export const PROMPT_REGISTRY = {
       });
     },
   },
+  guided_d1_review_v1: {
+    id: 'guided_d1_review_v1',
+    tags: ['worker', 'guided', 'd1', 'review', 'json'],
+    api: 'POST /api/problems/:id/guided-steps/:stepCode/review',
+    build({ reportContent = '', locale = 'zh' }) {
+      const zh = normalizeLocale(locale) === 'zh';
+      return withMeta(this, {
+        systemPrompt: zh
+          ? '你是资深制造业质量专家。请审核【D1报告内容】。'
+          : 'You are a senior manufacturing quality expert. Review the D1 report content only.',
+        userPrompt: [
+          zh
+            ? `要求：
+- 只审核D1
+- 检查归属、跨职能、关键角色、职责、RACI、沟通机制
+- 不瞎编
+- 建议仅限D1优化
+
+请返回 JSON：
+{
+  "审核结论":{"是否可进入D2":"","说明":""},
+  "主要问题":[""],
+  "建议措施表":[{"问题点":"","建议":"","优先级":"","责任角色":""}],
+  "建议补充信息清单":[""]
+}`
+            : 'Return JSON with conclusion, main issues, suggested actions, and missing information for D1 only.',
+          'Input:',
+          String(reportContent || ''),
+        ].join('\n\n'),
+      });
+    },
+  },
+  ...buildGuidedSectionPromptEntries(),
   report_validate_v3: {
     id: 'report_validate_v3',
     tags: ['worker', 'validation', 'review', 'json', 'logic-check'],

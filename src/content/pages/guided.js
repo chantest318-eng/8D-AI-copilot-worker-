@@ -41,8 +41,159 @@
     inputTitle: '信息输入框',
     inputHelper: '填写本步骤新增事实、责任人、日期、批次范围、验证数据、客户反馈等信息，再点击 AI 生成报告。',
     inputPlaceholder: '例如：补充责任人、日期、批次范围、验证数据、客户反馈等新增事实。',
+    d1InputTitle: 'D1团队补充信息',
+    d1InputHelper: '请集中补充 D1 团队建立所需信息，例如牵头部门、Champion、Team Leader、参与职能、各成员职责、RACI、启动会安排、同步频率和升级路径，再点击 AI 生成报告。',
+    d1InputPlaceholder: '例如：Team Leader 为质量工程师张三；Champion 为质量经理李四；参与部门包括工艺、生产、设备、SQE；工艺负责根因分析，生产负责现场围堵执行；每周一召开 8D 例会，异常24小时内升级至工厂经理。',
     briefLoading: 'AI 正在生成本部分主要工作及原则...',
     reviewEmpty: '点击“AI生成报告”后，这里会显示本部分的完成情况分析与建议措施。',
+    d1Guidance: {
+      title: 'D1 团队建立工作指导',
+      intro: 'D1 的目标是建立一个能真正推动问题解决的跨职能团队，而不只是填写名单。',
+      sections: [
+        {
+          title: '填写要求',
+          items: [
+            '必须跨部门：不能只有质量部门，需根据问题性质加入产品、工艺、生产、设备、物流、SQE、售后等相关职能。',
+            '必须包含关键角色：至少应包括 Champion / Sponsor、Team Leader、SME、Recorder、现场代表。',
+            '必须写清职责：不能只填人名。每位成员都要明确职责，建议按 RACI 填写。',
+            '必须有沟通机制：建议明确是否召开启动会、同步频率、升级条件与路径。',
+          ],
+        },
+        {
+          title: '关键角色说明',
+          items: [
+            'Champion / Sponsor：提供资源与决策支持',
+            'Team Leader：负责推进8D',
+            'SME：提供技术分析支持',
+            'Recorder：负责纪要和跟踪',
+            '现场代表：提供一线真实信息',
+          ],
+        },
+        {
+          title: 'RACI 建议',
+          items: [
+            'R：负责执行',
+            'A：最终负责',
+            'C：参与支持',
+            'I：知会同步',
+          ],
+        },
+      ],
+    },
+    stepConfigs: {
+      s0: {
+        guidance: {
+          title: 'D1 团队建立工作指导',
+          intro: 'D1 的目标是建立一个能真正推动问题解决的跨职能团队，而不只是填写名单。',
+          sections: [
+            { title: '填写要求', items: ['必须跨部门：不能只有质量部门，需根据问题性质加入产品、工艺、生产、设备、物流、SQE、售后等相关职能。', '必须包含关键角色：至少应包括 Champion / Sponsor、Team Leader、SME、Recorder、现场代表。', '必须写清职责：不能只填人名。每位成员都要明确职责，建议按 RACI 填写。', '必须有沟通机制：建议明确是否召开启动会、同步频率、升级条件与路径。'] },
+            { title: '关键角色说明', items: ['Champion / Sponsor：提供资源与决策支持', 'Team Leader：负责推进8D', 'SME：提供技术分析支持', 'Recorder：负责纪要和跟踪', '现场代表：提供一线真实信息'] },
+            { title: 'RACI 建议', items: ['R：负责执行', 'A：最终负责', 'C：参与支持', 'I：知会同步'] },
+          ],
+        },
+        inputTitle: 'D1团队补充信息',
+        inputHelper: '请集中补充 D1 团队建立所需信息，例如牵头部门、Champion、Team Leader、参与职能、各成员职责、RACI、启动会安排、同步频率和升级路径，再点击 AI 生成报告。',
+        inputPlaceholder: '例如：Team Leader 为质量工程师张三；Champion 为质量经理李四；参与部门包括工艺、生产、设备、SQE；工艺负责根因分析，生产负责现场围堵执行；每周一召开 8D 例会，异常24小时内升级至工厂经理。',
+      },
+      s1: {
+        guidance: {
+          title: 'D2 问题描述工作指导',
+          intro: 'D2 的目标是把问题定义清楚，只写事实，不混入原因和措施，并通过量化信息快速收窄范围。',
+          sections: [
+            { title: '必须覆盖', items: ['一句话问题定义：事实化、量化，不能写“怀疑某原因”。', '问题结构：Who / What / Where / When / Which / How / How many。', '问题边界：客户、地点、批次、数量、时间段、工位/区域。'] },
+            { title: '推荐结构', items: ['标准值 vs 实测值', 'OK vs NOK 对比', 'Is / Is Not 分析', '风险影响说明（客户/安全/法规/功能/产线）'] },
+            { title: '常见错误', items: ['描述模糊，没有数量和时间。', '把原因、对策写进 D2。', '没有写清范围边界和异常判定标准。'] },
+          ],
+        },
+        inputTitle: 'D2问题信息补充',
+        inputHelper: '请补充 D2 所需事实信息，例如一句话问题定义、标准值/实测值、发现地点、发现时间、客户/批次/数量、OK vs NOK、Is / Is Not、风险影响。',
+        inputPlaceholder: '例如：客户总装线 2026-03-10 发现锁扣铆钉直径不足；标准 12.3mm，实测 8.6mm；涉及批次 240308A-240309C 共 860 件；异常仅发生在二线夜班。',
+      },
+      s2: {
+        guidance: {
+          title: 'D3 临时遏制措施工作指导',
+          intro: 'D3 的目标是立即止血，在永久措施落地前保护客户和内部流程，确保不良不再流出。',
+          sections: [
+            { title: '必须覆盖', items: ['全链路排查范围：原材料、WIP、成品、在途、客户库存、供应商库存。', '临时遏制动作：隔离、停发、挑选、返工、加严检查等。', 'Clean Point / Break Point：明确从哪个时间/批次开始可判定受控。'] },
+            { title: '验证要求', items: ['必须说明遏制措施是否 100% 拦截。', '要写清责任人、计划日期、实际日期和状态。', '必须说明客户风险是否受控及剩余风险。'] },
+            { title: '常见错误', items: ['把 D3 写成永久对策。', '只管车间库存，不覆盖客户和在途。', '没有断点就判定风险已受控。'] },
+          ],
+        },
+        inputTitle: 'D3遏制信息补充',
+        inputHelper: '请补充 D3 所需止血信息，例如各库存位置排查结果、隔离动作、筛选方式、责任人、完成时间、有效性验证、Clean Point 以及当前客户风险判断。',
+        inputPlaceholder: '例如：已冻结成品库 520 件、WIP 180 件、客户库存 240 件；3月11日 12:00 起暂停发货；赵工负责现场筛选；已通过盲测验证 100% 拦截；批次 240311-A 起贴 ICA-OK 标签放行。',
+      },
+      s3: {
+        guidance: {
+          title: 'D4 根本原因分析与验证工作指导',
+          intro: 'D4 的目标是确认真因，而不是停留在猜测。必须区分发生原因、逃逸原因和系统原因，并给出验证证据。',
+          sections: [
+            { title: '必须覆盖', items: ['发生原因：缺陷为什么会产生。', '逃逸原因：现有控制为什么没拦住。', '系统原因：为什么体系/前期策划允许该风险存在。'] },
+            { title: '分析与验证', items: ['先发散再收敛：鱼骨图 + 5Why。', '每个根因都要写验证方法、验证数据/事实、结论、置信度。', '不能把“员工失误/培训不足”作为最终真因。'] },
+            { title: '常见错误', items: ['只有发生原因，没有逃逸原因。', '只有结论，没有验证。', '怀疑原因被当成已确认真因。'] },
+          ],
+        },
+        inputTitle: 'D4根因分析补充',
+        inputHelper: '请补充 D4 所需分析信息，例如鱼骨分类、5Why 逻辑链、发生原因、逃逸原因、系统原因、验证试验、验证数据和结论。',
+        inputPlaceholder: '例如：设备压力参数漂移导致铆钉直径不足；检具设计错误导致漏检；PM 计划不完整是系统原因；通过开关测试复现缺陷并在校准后消除。',
+      },
+      s4: {
+        guidance: {
+          title: 'D5 永久纠正措施工作指导',
+          intro: 'D5 的目标是为每个真因选择可落地、可验证、能治本的永久纠正措施，并提前评估副作用。',
+          sections: [
+            { title: '必须覆盖', items: ['原因-措施映射：每个真因至少一条永久措施。', '方案比较：备选方案、优缺点、推荐理由。', '措施清单：责任人、计划日期、实际日期、状态。'] },
+            { title: '优先原则', items: ['优先硬措施：防错、结构优化、参数锁定、联锁、检具、控制点。', '培训/提醒只能作为辅助措施。', '必须写清验证方式与验收标准。'] },
+            { title: '常见错误', items: ['措施和原因没有对应关系。', '只有培训，没有硬措施。', '没有副作用或新风险评估。'] },
+          ],
+        },
+        inputTitle: 'D5永久措施补充',
+        inputHelper: '请补充 D5 所需信息，例如每个真因对应的永久措施、备选方案比较、责任人、完成时间、验收标准，以及副作用/风险分析。',
+        inputPlaceholder: '例如：对发生原因增加参数锁定与防错定位块；对逃逸原因更换检具并新增出货抽检；王工负责夹具改造，3月18日完成；验收标准为连续三批 Cpk > 1.33。',
+      },
+      s5: {
+        guidance: {
+          title: 'D6 实施与验证工作指导',
+          intro: 'D6 的目标是把 D5 措施在真实环境中落地，并用前后数据证明其有效，同时安全撤销 D3。',
+          sections: [
+            { title: '必须覆盖', items: ['实施动作表：动作、责任人、计划日期、实际日期、状态、实施证据。', '验证结果表：样本量、验证周期、改善前/后数据、结论。', '是否具备量产/市场确认条件。'] },
+            { title: '验证重点', items: ['必须有前后数据对比。', '必须说明 D3 是否可以撤销及依据。', '必须说明是否出现副作用或新风险。'] },
+            { title: '常见错误', items: ['只写“已实施”，没有证据。', '没有样本量和验证周期。', '没有真实数据却直接结案。'] },
+          ],
+        },
+        inputTitle: 'D6实施验证补充',
+        inputHelper: '请补充 D6 所需实施与验证信息，例如实施动作、实施证据、样本量、验证周期、改善前后数据、量产确认、D3撤销条件以及副作用监控结果。',
+        inputPlaceholder: '例如：3月20日完成防错夹具安装并留存验收记录；连续 15000 件量产跟踪，缺陷率由 1.5% 降至 0，Cpk 由 0.85 提升至 1.67；3月25日撤销 100% 全检。',
+      },
+      s6: {
+        guidance: {
+          title: 'D7 预防再发生工作指导',
+          intro: 'D7 的目标是把个案经验固化到系统里，通过文件、机制和横向展开避免同类问题再次发生。',
+          sections: [
+            { title: '必须覆盖', items: ['文件更新：PFMEA、Control Plan、SOP/PWI、检验标准、维护计划等。', '横向展开：相似产品、产线、工厂、供应商。', '防错/联锁/报警机制和质量警报。'] },
+            { title: '系统固化', items: ['必须体现知识沉淀与经验共享。', '要写清版本、责任人、状态和证据。', '要定义长期监控标准，例如连续 3 个月 Cpk > 1.33。'] },
+            { title: '常见错误', items: ['只培训，不改系统文件。', '没有横向展开。', '没有长期监控标准。'] },
+          ],
+        },
+        inputTitle: 'D7预防再发补充',
+        inputHelper: '请补充 D7 所需系统固化信息，例如 PFMEA/Control Plan/SOP 更新、质量警报、横向展开对象、防错机制、长期监控标准和责任人。',
+        inputPlaceholder: '例如：PFMEA Rev.05 新增模具磨损失效模式；Control Plan Rev.03 增加防错检具检查点；SB1/SB2 产线同步导入；连续 3 个月 Cpk > 1.33 作为长期监控标准。',
+      },
+      s7: {
+        guidance: {
+          title: 'D8 团队认可与结案工作指导',
+          intro: 'D8 的目标是确认问题长期闭环、沉淀经验并完成正式签核，而不是简单走行政流程。',
+          sections: [
+            { title: '必须覆盖', items: ['结案检查表：检查项、状态、证据、责任人。', '观察期/冷却期结果：是否复发、客户/市场反馈。', 'Lessons Learned：技术、流程、管理层面的具体经验。'] },
+            { title: '结案要求', items: ['必须写明是否具备正式结案条件。', '必须体现团队认可/表彰建议。', '必须体现最终签核人、日期和结论。'] },
+            { title: '常见错误', items: ['没有观察期就结案。', 'Lessons Learned 过于空泛。', '缺少长期验证数据和签核记录。'] },
+          ],
+        },
+        inputTitle: 'D8结案信息补充',
+        inputHelper: '请补充 D8 所需结案信息，例如观察期结果、复发情况、结案检查项、Lessons Learned、团队认可方式、签核人和结论。',
+        inputPlaceholder: '例如：连续 8 周无复发，客户 3 月与 4 月反馈稳定；经验教训包括检具适用性验证前移；由 Champion 和工厂质量经理于 4 月 30 日签核正式结案。',
+      },
+    },
     steps: [
       {
         key: 's0',
@@ -152,8 +303,159 @@
     inputTitle: 'Input Box',
     inputHelper: 'Add newly collected facts for this step, then click Generate with AI.',
     inputPlaceholder: 'For example: owner, due date, affected lots, validation data, customer feedback, etc.',
+    d1InputTitle: 'D1 Team Inputs',
+    d1InputHelper: 'Add D1-specific team setup details here, such as lead function, Champion, Team Leader, participating functions, member responsibilities, RACI, kickoff plan, meeting cadence, and escalation path, then click Generate with AI.',
+    d1InputPlaceholder: 'For example: Team Leader is the quality engineer; Champion is the quality manager; functions include process, production, equipment, and SQE; define each role, RACI, meeting cadence, and escalation route.',
     briefLoading: 'AI is generating the main work and principles for this step...',
     reviewEmpty: 'Click “Generate with AI” to see the analysis and recommended actions for this step.',
+    d1Guidance: {
+      title: 'D1 Team Setup Guidance',
+      intro: 'The goal of D1 is to build a cross-functional team that can truly drive problem solving instead of only filling in a list of names.',
+      sections: [
+        {
+          title: 'Filling Rules',
+          items: [
+            'Cross-functional coverage is mandatory. Do not limit the team to quality only.',
+            'Include key roles such as Champion / Sponsor, Team Leader, SME, Recorder, and site representative.',
+            'Clarify responsibility for each member instead of listing names only.',
+            'Define the communication mechanism, including kickoff, cadence, and escalation path.',
+          ],
+        },
+        {
+          title: 'Key Roles',
+          items: [
+            'Champion / Sponsor: resource and decision support',
+            'Team Leader: drives the 8D',
+            'SME: provides technical analysis support',
+            'Recorder: minutes and tracking',
+            'Site Representative: real frontline information',
+          ],
+        },
+        {
+          title: 'Suggested RACI',
+          items: [
+            'R: responsible for execution',
+            'A: accountable',
+            'C: consulted',
+            'I: informed',
+          ],
+        },
+      ],
+    },
+    stepConfigs: {
+      s0: {
+        guidance: {
+          title: 'D1 Team Setup Guidance',
+          intro: 'The goal of D1 is to build a cross-functional team that can truly drive problem solving instead of only filling in a list of names.',
+          sections: [
+            { title: 'Filling Rules', items: ['Cross-functional coverage is mandatory. Do not limit the team to quality only.', 'Include key roles such as Champion / Sponsor, Team Leader, SME, Recorder, and site representative.', 'Clarify responsibility for each member instead of listing names only.', 'Define the communication mechanism, including kickoff, cadence, and escalation path.'] },
+            { title: 'Key Roles', items: ['Champion / Sponsor: resource and decision support', 'Team Leader: drives the 8D', 'SME: provides technical analysis support', 'Recorder: minutes and tracking', 'Site Representative: real frontline information'] },
+            { title: 'Suggested RACI', items: ['R: responsible for execution', 'A: accountable', 'C: consulted', 'I: informed'] },
+          ],
+        },
+        inputTitle: 'D1 Team Inputs',
+        inputHelper: 'Add D1-specific team setup details here, such as lead function, Champion, Team Leader, participating functions, member responsibilities, RACI, kickoff plan, meeting cadence, and escalation path, then click Generate with AI.',
+        inputPlaceholder: 'For example: Team Leader is the quality engineer; Champion is the quality manager; functions include process, production, equipment, and SQE; define each role, RACI, meeting cadence, and escalation route.',
+      },
+      s1: {
+        guidance: {
+          title: 'D2 Problem Description Guidance',
+          intro: 'D2 is used to define the problem with facts only. Do not mix in causes or actions, and make the scope measurable.',
+          sections: [
+            { title: 'Must Cover', items: ['One-sentence factual definition', 'Who / What / Where / When / Which / How / How many and scope boundary', 'Customer, location, lot, quantity, and timing'] },
+            { title: 'Recommended Structure', items: ['Standard vs actual', 'OK vs NOK', 'Is / Is Not', 'Risk impact'] },
+            { title: 'Common Mistakes', items: ['Vague wording without numbers', 'Mixing root cause or action into D2', 'No clear boundary or judgement criteria'] },
+          ],
+        },
+        inputTitle: 'D2 Problem Inputs',
+        inputHelper: 'Add factual D2 inputs such as one-sentence problem definition, standard vs actual, location, timing, customer, quantity, lot scope, OK vs NOK, Is / Is Not, and risk impact.',
+        inputPlaceholder: 'For example: customer assembly line found insufficient rivet diameter; standard 12.3 mm, actual 8.6 mm; lots 240308A-240309C, 860 pcs, found on line 2 night shift.',
+      },
+      s2: {
+        guidance: {
+          title: 'D3 Interim Containment Guidance',
+          intro: 'D3 is about stopping the bleed immediately and protecting the customer before permanent action is proven.',
+          sections: [
+            { title: 'Must Cover', items: ['Containment coverage across raw material, WIP, FG, transit, customer, and supplier stock', 'Containment actions such as isolate, stop-ship, sort, rework, and added inspection', 'A clear clean point / break point'] },
+            { title: 'Validation Focus', items: ['Show whether the action blocks 100% of defects', 'State owner, planned date, actual date, and status', 'State customer risk status and residual risk'] },
+            { title: 'Common Mistakes', items: ['Writing permanent solutions in D3', 'Ignoring customer or in-transit stock', 'Claiming control without a clean point'] },
+          ],
+        },
+        inputTitle: 'D3 Containment Inputs',
+        inputHelper: 'Add D3 containment details such as inventory check results, isolation actions, screening method, owner, timing, effectiveness verification, clean point, and customer-risk status.',
+        inputPlaceholder: 'For example: finished goods 520 pcs frozen, WIP 180 pcs isolated, customer stock 240 pcs screened, stop-ship released after blind-test verification, clean point starts from lot 240311-A.',
+      },
+      s3: {
+        guidance: {
+          title: 'D4 Root Cause Guidance',
+          intro: 'D4 must prove the true causes instead of stopping at a guess. Separate occurrence, escape, and system causes and show verification evidence.',
+          sections: [
+            { title: 'Must Cover', items: ['Occurrence cause', 'Escape cause', 'System cause'] },
+            { title: 'Analysis and Proof', items: ['Fishbone plus 5 Why logic', 'Verification method, data/facts, conclusion, and confidence', 'Do not end with operator error or training only'] },
+            { title: 'Common Mistakes', items: ['No escape cause', 'No validation evidence', 'Suspected cause written as confirmed root cause'] },
+          ],
+        },
+        inputTitle: 'D4 Root Cause Inputs',
+        inputHelper: 'Add D4 analysis details such as fishbone categories, 5 Why chain, occurrence cause, escape cause, system cause, validation trial, and evidence.',
+        inputPlaceholder: 'For example: pressure parameter drift caused the defect, gauge design caused escape, PM plan gap is the system cause, and on/off testing reproduced and eliminated the issue.',
+      },
+      s4: {
+        guidance: {
+          title: 'D5 Permanent Action Guidance',
+          intro: 'D5 selects robust permanent corrective actions for each confirmed cause, with acceptance criteria and side-effect assessment.',
+          sections: [
+            { title: 'Must Cover', items: ['Cause-action mapping', 'Option comparison', 'Owner, timing, status, and acceptance criteria'] },
+            { title: 'Priority Rules', items: ['Prefer hard controls', 'Training is only supportive', 'Assess side effects and risk'] },
+            { title: 'Common Mistakes', items: ['No cause-action mapping', 'Only training', 'No acceptance criteria or side-effect review'] },
+          ],
+        },
+        inputTitle: 'D5 Permanent Action Inputs',
+        inputHelper: 'Add D5 details such as permanent actions for each root cause, option comparison, owner, due date, acceptance criteria, and side-effect risk.',
+        inputPlaceholder: 'For example: lock key parameters and add a poka-yoke fixture for occurrence cause, replace gauge for escape cause, owner Wang, due Mar 18, acceptance is three consecutive lots with Cpk > 1.33.',
+      },
+      s5: {
+        guidance: {
+          title: 'D6 Implementation and Validation Guidance',
+          intro: 'D6 is where the permanent actions are implemented in the real environment and proven with before/after data.',
+          sections: [
+            { title: 'Must Cover', items: ['Implementation action, owner, timing, status, and evidence', 'Validation result with sample size, period, before/after data, and conclusion', 'Production readiness and D3 exit decision'] },
+            { title: 'Validation Focus', items: ['Use real data, not statements only', 'State whether D3 can be removed and why', 'Track side effects or new risks'] },
+            { title: 'Common Mistakes', items: ['Only writing “implemented”', 'No sample size or validation period', 'Closing without verification data'] },
+          ],
+        },
+        inputTitle: 'D6 Validation Inputs',
+        inputHelper: 'Add D6 implementation and validation details such as action evidence, sample size, validation period, before/after data, production confirmation, D3 removal criteria, and side-effect monitoring.',
+        inputPlaceholder: 'For example: poka-yoke installed on Mar 20, 15000 pcs tracked, defect rate reduced from 1.5% to 0, Cpk improved from 0.85 to 1.67, and 100% inspection removed on Mar 25.',
+      },
+      s6: {
+        guidance: {
+          title: 'D7 Prevent Recurrence Guidance',
+          intro: 'D7 turns the single-case fix into a system-level prevention mechanism through documents, controls, and read-across.',
+          sections: [
+            { title: 'Must Cover', items: ['PFMEA / Control Plan / SOP / inspection / maintenance updates', 'Read-across to similar products, lines, plants, or suppliers', 'Poka-yoke, interlock, alarm, and quality alert'] },
+            { title: 'Systemization', items: ['Show version, owner, status, and evidence', 'Capture lessons and knowledge sharing', 'Define long-term monitoring criteria'] },
+            { title: 'Common Mistakes', items: ['Training only, no system update', 'No read-across', 'No long-term monitoring standard'] },
+          ],
+        },
+        inputTitle: 'D7 Prevention Inputs',
+        inputHelper: 'Add D7 system-prevention details such as document revisions, read-across coverage, poka-yoke/interlock, quality alert, and long-term monitoring criteria.',
+        inputPlaceholder: 'For example: PFMEA Rev.05 adds tooling wear mode, Control Plan Rev.03 adds poka-yoke check point, SB1/SB2 lines included, and Cpk > 1.33 for 3 months is the monitoring target.',
+      },
+      s7: {
+        guidance: {
+          title: 'D8 Closure Guidance',
+          intro: 'D8 confirms long-term closure, captures lessons learned, and completes formal recognition and sign-off.',
+          sections: [
+            { title: 'Must Cover', items: ['Closure checklist with status, evidence, and owner', 'Observation / cooling period result and recurrence status', 'Lessons learned, recognition, and final sign-off'] },
+            { title: 'Closure Rules', items: ['Do not formally close without sustained verification', 'State recognition method', 'State sign-off owner, date, and conclusion'] },
+            { title: 'Common Mistakes', items: ['No observation period', 'Generic lessons learned', 'No long-term evidence or sign-off'] },
+          ],
+        },
+        inputTitle: 'D8 Closure Inputs',
+        inputHelper: 'Add D8 closure details such as observation-period result, recurrence status, closure checklist, lessons learned, team recognition, sign-off owner, and final conclusion.',
+        inputPlaceholder: 'For example: no recurrence for 8 weeks, customer feedback stable, lessons learned captured, Champion and quality manager signed off closure on Apr 30.',
+      },
+    },
     steps: [
       {
         key: 's0',

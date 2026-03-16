@@ -1,17 +1,28 @@
 {
-  "name": "8d-ai-copilot",
-  "main": "cloudflare/worker.js",
-  "compatibility_date": "2026-03-13",
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
-  },
-  "ai": {
-    "binding": "AI"
-  },
-  "observability": {
-    "enabled": true
-  }
+	"name": "8d-ai-copilot",
+	"main": "cloudflare/worker.js",
+	"compatibility_date": "2026-03-13",
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": [
+			"/api/*"
+		]
+	},
+	"ai": {
+		"binding": "AI"
+	},
+	"observability": {
+		"enabled": true
+	},
+	"vars": {
+		"ADMIN_EMAILS": "Chantest318@gmail.com",
+		"AI_PROVIDER_MODE": "auto",
+		"AI_PROVIDER_ORDER": "gemini,cloudflare",
+		"AUTH_EMAIL_FROM": "8D AI Copilot <noreply@mail.shalomchen.com>",
+		"CF_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct",
+		"GEMINI_MODEL": "gemini-3.1-flash-lite-preview",
+		"PRO_EMAILS": "shalom.chen0602@gmail.com"
+	}
 }

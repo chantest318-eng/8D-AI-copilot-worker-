@@ -1,5 +1,5 @@
 ﻿import React, { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { authApi, billingApi, buildSectionPreview, createIssueRecord, DEFAULT_LOGIN_CODE, problemApi, reportApi, validateIssueRecord } from './api/aiClient';
+import { authApi, billingApi, buildSectionPreview, createIssueRecord, problemApi, reportApi, setActiveActor, validateIssueRecord } from './api/aiClient';
 import { useRef } from 'react';
 import { COMMON_TEXT, DASHBOARD_CONTENT, EDITOR_CONTENT, GUIDED_CONTENT, HELP_CONTENT, NEW_ISSUE_CONTENT, PRICING_CONTENT, PRICING_FEATURES, RECORDS_CONTENT, STATUS_CONTENT, SUBSCRIPTION_CONTENT } from './content/pages';
 import StructuredReportView, { ReportSummaryCard } from './reporting/StructuredReportView.jsx';
@@ -18,9 +18,9 @@ const S = [
 ];
 
 const P = {
-  free: { name: 'free', priceZh: '免费', priceEn: 'Free', fl: 3, gl: 1, exp: ['pdf'] },
-  pro: { name: 'pro', priceZh: '¥99/月', priceEn: '$99/mo', fl: 10, gl: 3, exp: ['pdf', 'md', 'docx', 'ppt'] },
-  enterprise: { name: 'enterprise', priceZh: '即将推出', priceEn: 'Coming Soon', fl: Infinity, gl: Infinity, exp: ['pdf', 'md', 'docx', 'ppt'] },
+  free: { name: 'free', fl: 3, gl: 1, exp: ['pdf'] },
+  pro: { name: 'pro', fl: 10, gl: 3, exp: ['pdf', 'md', 'docx', 'ppt'] },
+  enterprise: { name: 'enterprise', fl: Infinity, gl: Infinity, exp: ['pdf', 'md', 'docx', 'ppt'] },
 };
 
 const TM = [
@@ -88,6 +88,17 @@ const normalizeUsageState = (value, period = getUsagePeriod()) => {
     pro: normalizePaid(safe.pro),
     enterprise: normalizePaid(safe.enterprise),
   };
+};
+const normalizeEmailKey = (value) => String(value || '').trim().toLowerCase();
+const planLabel = (plan, locale) => ({
+  free: locale === 'zh' ? '普通版' : 'Free',
+  pro: locale === 'zh' ? '专业版' : 'Pro',
+  enterprise: locale === 'zh' ? '企业版' : 'Enterprise',
+}[plan] || (locale === 'zh' ? '普通版' : 'Free'));
+const planResetLabel = (plan, locale) => {
+  if (plan === 'enterprise') return locale === 'zh' ? '企业版支持团队级能力与咨询服务' : 'Enterprise supports team-scale capability and consultation';
+  if (plan === 'pro') return locale === 'zh' ? '专业版配额按月刷新' : 'Pro quota resets monthly';
+  return locale === 'zh' ? '普通版适合首次体验与基础验证' : 'Free is best for first-time evaluation';
 };
 const useStore = (key, fallback) => {
   const [value, setValue] = useState(() => {
@@ -192,10 +203,84 @@ const normalizeGuideAnalysisData = (value, locale = 'zh') => {
   const fallback = { goodPoints: [], improvePoints: [], missingItems: [], measures: [] };
   if (!value || typeof value !== 'object') return fallback;
   return {
+    conclusion: String(value.conclusion || value['审核结论']?.说明 || '').trim(),
+    canProceed: value.canProceed ?? value['审核结论']?.['是否可进入D2'] ?? '',
     goodPoints: (Array.isArray(value.goodPoints) ? value.goodPoints : (Array.isArray(value.good_points) ? value.good_points : [])).map((item) => String(item || '').trim()).filter(Boolean),
     improvePoints: (Array.isArray(value.improvePoints) ? value.improvePoints : (Array.isArray(value.improve_points) ? value.improve_points : [])).map((item) => String(item || '').trim()).filter(Boolean),
     missingItems: (Array.isArray(value.missingItems) ? value.missingItems : (Array.isArray(value.missing_items) ? value.missing_items : [])).map((item) => String(item || '').trim()).filter(Boolean),
     measures: (Array.isArray(value.measures) ? value.measures : []).map((item) => String(item || '').trim()).filter(Boolean),
+  };
+};
+
+const buildD1SectionOverrideFromAi = (data, locale = 'zh') => {
+  const zh = locale === 'zh';
+  if (!data || typeof data !== 'object') return null;
+  const ownership = data['问题归属判断'] || {};
+  const communication = data['沟通机制'] || {};
+  const teamTable = Array.isArray(data['D1团队表']) ? data['D1团队表'] : [];
+  const teamRows = teamTable.map((row) => zh ? {
+    角色: String(row['角色'] || '待补充/待确认').trim(),
+    部门岗位: String(row['部门岗位'] || '待补充/待确认').trim(),
+    姓名: String(row['姓名'] || '待补充/待确认').trim(),
+    联系方式: String(row['联系方式'] || '待补充/待确认').trim(),
+    必要性: String(row['必要性'] || '待补充/待确认').trim(),
+    职责: String(row['职责'] || '待补充/待确认').trim(),
+    RACI: String(row['RACI'] || '待补充/待确认').trim(),
+    备注: String(row['备注'] || '').trim(),
+  } : {
+    Role: String(row['角色'] || 'Pending').trim(),
+    DepartmentRole: String(row['部门岗位'] || 'Pending').trim(),
+    Name: String(row['姓名'] || 'Pending').trim(),
+    Contact: String(row['联系方式'] || 'Pending').trim(),
+    Necessity: String(row['必要性'] || 'Pending').trim(),
+    Responsibility: String(row['职责'] || 'Pending').trim(),
+    RACI: String(row['RACI'] || 'Pending').trim(),
+    Notes: String(row['备注'] || '').trim(),
+  });
+
+  return {
+    code: 'D1',
+    title: zh ? '团队建立' : 'Team Establishment',
+    summary: String(data['团队建立说明'] || '').trim() || (zh ? '待补充/待确认' : 'Pending'),
+    blocks: [
+      {
+        type: 'table',
+        title: zh ? '问题归属判断' : 'Ownership Judgement',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: '类型', 内容: String(ownership['类型'] || '待补充/待确认').trim() },
+          { 项目: '牵头部门', 内容: String(ownership['牵头部门'] || '待补充/待确认').trim() },
+          { 项目: '参与部门', 内容: Array.isArray(ownership['参与部门']) ? ownership['参与部门'].join('、') : String(ownership['参与部门'] || '待补充/待确认').trim() },
+          { 项目: '依据', 内容: String(ownership['依据'] || '待补充/待确认').trim() },
+        ] : [
+          { Item: 'Type', Content: String(ownership['类型'] || 'Pending').trim() },
+          { Item: 'Lead Function', Content: String(ownership['牵头部门'] || 'Pending').trim() },
+          { Item: 'Participating Functions', Content: Array.isArray(ownership['参与部门']) ? ownership['参与部门'].join(', ') : String(ownership['参与部门'] || 'Pending').trim() },
+          { Item: 'Basis', Content: String(ownership['依据'] || 'Pending').trim() },
+        ],
+      },
+      { type: 'text', title: zh ? '团队建立说明' : 'Team Setup Note', content: String(data['团队建立说明'] || '').trim() || (zh ? '待补充/待确认' : 'Pending') },
+      { type: 'table', title: zh ? 'D1团队表' : 'D1 Team Table', columns: Object.keys(teamRows[0] || (zh ? { 角色: '', 部门岗位: '', 姓名: '', 联系方式: '', 必要性: '', 职责: '', RACI: '', 备注: '' } : { Role: '', DepartmentRole: '', Name: '', Contact: '', Necessity: '', Responsibility: '', RACI: '', Notes: '' })), rows: teamRows.length ? teamRows : [zh ? { 角色: '待补充/待确认', 部门岗位: '待补充/待确认', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '待补充/待确认', 职责: '待补充/待确认', RACI: '待补充/待确认', 备注: '' } : { Role: 'Pending', DepartmentRole: 'Pending', Name: 'Pending', Contact: 'Pending', Necessity: 'Pending', Responsibility: 'Pending', RACI: 'Pending', Notes: '' }] },
+      {
+        type: 'table',
+        title: zh ? '沟通机制' : 'Communication Mechanism',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: 'Leader', 内容: String(communication['Leader'] || '待补充/待确认').trim() },
+          { 项目: 'Champion', 内容: String(communication['Champion'] || '待补充/待确认').trim() },
+          { 项目: '启动会', 内容: String(communication['启动会'] || '待补充/待确认').trim() },
+          { 项目: '频率', 内容: String(communication['频率'] || '待补充/待确认').trim() },
+          { 项目: '升级机制', 内容: String(communication['升级机制'] || '待补充/待确认').trim() },
+        ] : [
+          { Item: 'Leader', Content: String(communication['Leader'] || 'Pending').trim() },
+          { Item: 'Champion', Content: String(communication['Champion'] || 'Pending').trim() },
+          { Item: 'Kickoff', Content: String(communication['启动会'] || 'Pending').trim() },
+          { Item: 'Cadence', Content: String(communication['频率'] || 'Pending').trim() },
+          { Item: 'Escalation', Content: String(communication['升级机制'] || 'Pending').trim() },
+        ],
+      },
+      { type: 'text', title: zh ? '信息完整性说明' : 'Information Completeness', content: String(data['信息完整性说明'] || '').trim() || (zh ? '待补充/待确认' : 'Pending') },
+    ],
   };
 };
 
@@ -206,10 +291,11 @@ export default function App() {
   const debug = dbg();
   const [lang, setLang] = useStore('8d-v4-lang', 'zh');
   const [theme, setTheme] = useStore('8d-v4-theme', 'light');
-  const [plan, setPlan] = useStore('8d-v4-plan', 'free');
-  const [logged, setLogged] = useStore('8d-v4-logged', debug);
+  const [currency, setCurrency] = useStore('8d-v4-currency', 'CNY');
+  const [session, setSession] = useStore('8d-v4-session', debug ? { email: 'local@debug', plan: 'enterprise', role: 'admin' } : null);
   const [email, setEmail] = useStore('8d-v4-email', '');
-  const [usage, setUsage] = useStore('8d-v4-usage', createUsageState());
+  const [usageLedger, setUsageLedger] = useStore('8d-v4-usage', {});
+  const [accountPlans, setAccountPlans] = useStore('8d-v4-account-plans', {});
   const [items, setItems] = useStore('8d-v4-items', []);
   const [draft0, setDraft0] = useStore('8d-v4-draft', E);
   const [view, setView] = useState('dashboard');
@@ -228,8 +314,12 @@ export default function App() {
   const [guideBusy, setGuideBusy] = useState(false);
   const [guideGenerateBusy, setGuideGenerateBusy] = useState(false);
   const [pending, setPending] = useState(null);
+  const [gapFields, setGapFields] = useState([]);
+  const [runBusyMode, setRunBusyMode] = useState('');
   const [loginOpen, setLoginOpen] = useState(false);
   const [code, setCode] = useState('');
+  const [authBusy, setAuthBusy] = useState('');
+  const [loginNotice, setLoginNotice] = useState('');
   const [intent, setIntent] = useState(null);
   const [toast, setToast] = useState('');
   const [upgradeWhy, setUpgradeWhy] = useState('');
@@ -241,7 +331,9 @@ export default function App() {
   const [keepTags, setKeepTags] = useState(true);
   const [editorSection, setEditorSection] = useState('D1');
   const [search, setSearch] = useState('');
+  const [aiOverlay, setAiOverlay] = useState(null);
   const guideAutoSaveKeyRef = useRef('');
+  const aiAbortRef = useRef(null);
   const t = COMMON_TEXT[lang];
   const dashboardText = DASHBOARD_CONTENT[lang];
   const newIssueText = NEW_ISSUE_CONTENT[lang];
@@ -254,9 +346,20 @@ export default function App() {
   const statusText = STATUS_CONTENT[lang];
   const deferredSearch = useDeferredValue(search);
   const usagePeriod = getUsagePeriod();
-  const usageState = useMemo(() => normalizeUsageState(usage, usagePeriod), [usage, usagePeriod]);
+  const sessionEmail = normalizeEmailKey(session?.email || email || (debug ? 'local@debug' : ''));
+  const sessionPlan = session?.plan === 'enterprise'
+    ? 'enterprise'
+    : (accountPlans[sessionEmail] || session?.plan || (debug ? 'enterprise' : 'free'));
+  const logged = debug || Boolean(session?.email);
+  const currentPlanLabel = planLabel(sessionPlan, lang);
+  const usageState = useMemo(() => normalizeUsageState(usageLedger[sessionEmail], usagePeriod), [sessionEmail, usageLedger, usagePeriod]);
   const draft = cloneDraft(draft0);
-  const list = useMemo(() => (Array.isArray(items) ? items.filter(Boolean) : []), [items]);
+  const list = useMemo(() => {
+    const source = Array.isArray(items) ? items.filter(Boolean) : [];
+    if (debug) return source;
+    if (!sessionEmail) return [];
+    return source.filter((item) => normalizeEmailKey(item?.ownerEmail) === sessionEmail);
+  }, [debug, items, sessionEmail]);
   const cur = useMemo(() => list.find((item) => item.id === curId) || null, [list, curId]);
   const recent = useMemo(() => [...list].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5), [list]);
   const guideFlow = guidedText.steps || [];
@@ -267,22 +370,39 @@ export default function App() {
   const currentGuideIndex = guideFlow.findIndex((item) => item.key === step);
   const resolvedGuide = useMemo(() => mergeGuidedAnswers(guide, guideRewrite), [guide, guideRewrite]);
   const currentGuideReview = guideReviews[step] || null;
-  const previewIssue = useMemo(() => createIssueRecord({
-    basic: { ...draft },
-    locale: lang,
-    mode: 'guided',
-    issueId: cur?.id,
-    createdAt: cur?.createdAt,
-    guidedAnswers: { ...resolvedGuide, [step]: String(guide[step] || resolvedGuide[step] || '').trim() },
-    title: draft.title || draft.issueDesc?.slice(0, 40) || t.untitled,
-  }), [cur?.createdAt, cur?.id, draft, guide, lang, resolvedGuide, step, t.untitled]);
+  const previewIssue = useMemo(() => {
+    const nextIssue = createIssueRecord({
+      basic: { ...draft },
+      locale: lang,
+      mode: 'guided',
+      issueId: cur?.id,
+      createdAt: cur?.createdAt,
+      guidedAnswers: { ...resolvedGuide, [step]: String(guide[step] || resolvedGuide[step] || '').trim() },
+      title: draft.title || draft.issueDesc?.slice(0, 40) || t.untitled,
+    });
+    if (step === 's0' && !String(resolvedGuide.s0 || guide.s0 || '').trim() && !guideSectionDrafts.D1 && !guideSectionOverrides.D1) {
+      nextIssue.sections = { ...(nextIssue.sections || {}), D1: '' };
+      nextIssue.preview = buildSectionPreview(nextIssue.sections);
+    }
+    return nextIssue;
+  }, [cur?.createdAt, cur?.id, draft, guide, guideSectionDrafts.D1, guideSectionOverrides.D1, lang, resolvedGuide, step, t.untitled]);
   const guidedPreviewIssue = useMemo(() => mergeGuideSectionDrafts(previewIssue), [previewIssue, guideSectionDrafts, guideSectionOverrides]);
-  const previewText = guideSectionDrafts[currentGuideSection] ?? serializeStructuredSection(buildStructuredReport(guidedPreviewIssue, lang, { keepTags }).sections.find((section) => section.code === currentGuideSection)) ?? previewIssue.sections?.[currentGuideSection] ?? cur?.sections?.[currentGuideSection] ?? '';
+  const hasGuideSectionOverride = Boolean(guideSectionOverrides[currentGuideSection]);
+  const hasGuideSectionDraft = Boolean(String(guideSectionDrafts[currentGuideSection] || '').trim());
+  const hasGuideAnswer = Boolean(String(resolvedGuide[step] || guide[step] || '').trim());
+  const shouldHoldEmptyGuidePreview = step === 's0' && !hasGuideSectionOverride && !hasGuideSectionDraft && !hasGuideAnswer;
+  const previewText = shouldHoldEmptyGuidePreview ? '' : (guideSectionDrafts[currentGuideSection] ?? serializeStructuredSection(buildStructuredReport(guidedPreviewIssue, lang, { keepTags }).sections.find((section) => section.code === currentGuideSection)) ?? previewIssue.sections?.[currentGuideSection] ?? cur?.sections?.[currentGuideSection] ?? '');
   const currentGuideInput = guideInputs[step] || '';
   const guideStrengths = currentGuideReview?.goodPoints || [];
   const guideNeedsWork = currentGuideReview?.improvePoints || [];
   const guideMissing = currentGuideReview?.missingItems || [];
   const guideMeasures = currentGuideReview?.measures || [];
+  const guideConclusion = currentGuideReview?.conclusion || '';
+  const currentStepUi = guidedText.stepConfigs?.[step] || null;
+  const fixedGuidance = currentStepUi?.guidance || null;
+  const inputPanelTitle = currentStepUi?.inputTitle || (step === 's0' ? (guidedText.d1InputTitle || guidedText.inputTitle) : guidedText.inputTitle);
+  const inputPanelHelper = currentStepUi?.inputHelper || (step === 's0' ? (guidedText.d1InputHelper || guidedText.inputHelper) : guidedText.inputHelper);
+  const inputPanelPlaceholder = currentStepUi?.inputPlaceholder || (step === 's0' ? (guidedText.d1InputPlaceholder || guidedText.inputPlaceholder) : guidedText.inputPlaceholder);
   const displayGuideBrief = useMemo(() => normalizeGuideBriefData(currentGuideBrief || {
     summary: currentGuidePrompt?.task || currentGuide?.description || guidedText.stepHelper,
     workItems: currentGuide?.questions || [],
@@ -303,6 +423,15 @@ export default function App() {
     return keyword ? all.filter((item) => [item.title, item.basic.productName, item.basic.customer].join(' ').toLowerCase().includes(keyword)) : all;
   }, [deferredSearch, list]);
   const checks = useMemo(() => (cur ? validateIssueRecord(cur, lang) : []), [cur, lang]);
+  const fullGenerationLocked = Boolean(cur && (cur.status === 'full' || cur.status === 'guided'));
+  const fullGenerationLockReason = cur?.status === 'guided'
+    ? (lang === 'zh' ? '该问题已进入引导式解决流程，不再支持一键AI生成完整报告。请在引导页完成并更新报告。' : 'This issue is already in guided workflow. Full AI generation is no longer available.')
+    : (lang === 'zh' ? '该问题已完成首次AI完整报告生成，再次点击将直接进入编辑器。' : 'This issue already has a full AI report. Opening editor directly.');
+  const fullRunBusyLabel = lang === 'zh' ? 'AI 正在生成完整8D报告，请稍候...' : 'AI is generating the full 8D report...';
+  const fullRunButtonLabel = fullGenerationLocked
+    ? (lang === 'zh' ? '打开8D编辑器' : 'Open 8D Editor')
+    : (runBusyMode === 'full' ? (lang === 'zh' ? 'AI生成中...' : 'Generating...') : t.genFull);
+  const guidedEntryButtonLabel = runBusyMode === 'guided' ? (lang === 'zh' ? '正在进入引导流程...' : 'Opening guided flow...') : t.guided;
   const optimizationItems = useMemo(() => {
     if (!cur) return [];
     const report = buildStructuredReport(cur, lang, { keepTags });
@@ -314,13 +443,25 @@ export default function App() {
   }, [checks, cur, keepTags, lang]);
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  useEffect(() => { if (debug && !logged) setLogged(true); }, [debug, logged, setLogged]);
   useEffect(() => {
-    const normalized = normalizeUsageState(usage, usagePeriod);
-    if (JSON.stringify(normalized) !== JSON.stringify(usage)) {
-      setUsage(normalized);
+    setCurrency((value) => {
+      if (value === 'CNY' || value === 'USD') return value;
+      return lang === 'zh' ? 'CNY' : 'USD';
+    });
+  }, [lang, setCurrency]);
+  useEffect(() => {
+    setActiveActor(logged ? {
+      email: session?.email || '',
+      plan: sessionPlan,
+      role: session?.role || (sessionPlan === 'enterprise' ? 'admin' : (sessionPlan === 'pro' ? 'pro' : 'trial')),
+    } : null);
+  }, [logged, session?.email, session?.role, sessionPlan]);
+  useEffect(() => {
+    if (!debug) return;
+    if (!session?.email) {
+      setSession({ email: 'local@debug', plan: 'enterprise', role: 'admin' });
     }
-  }, [usage, usagePeriod, setUsage]);
+  }, [debug, session, setSession]);
   useEffect(() => {
     if (!toast) return undefined;
     const timer = setTimeout(() => setToast(''), 2200);
@@ -348,7 +489,7 @@ export default function App() {
     return () => { dead = true; };
   }, [view, cur?.id, lang]);
   useEffect(() => {
-    if (view !== 'guided' || !currentGuide || guideBriefs[step] || guideBriefLoading[step]) return undefined;
+    if (view !== 'guided' || !currentGuide || fixedGuidance || guideBriefs[step] || guideBriefLoading[step]) return undefined;
     let dead = false;
     (async () => {
       setGuideBriefLoading((value) => ({ ...value, [step]: true }));
@@ -366,7 +507,7 @@ export default function App() {
       }
     })();
     return () => { dead = true; };
-  }, [cur?.id, currentGuide, draft, guideBriefLoading, guideBriefs, lang, step, view]);
+  }, [cur?.id, currentGuide, draft, fixedGuidance, guideBriefLoading, guideBriefs, lang, step, view]);
   useEffect(() => {
     setGuideAutoSaveState('idle');
   }, [step, cur?.id, view]);
@@ -377,25 +518,54 @@ export default function App() {
     const message = error?.message || fallback;
     note(lang === 'zh' ? `${fallback}: ${message}` : message);
   };
+  const isAbortError = (error) => error?.name === 'AbortError' || /abort/i.test(String(error?.message || ''));
+  const closeAiOverlay = () => {
+    aiAbortRef.current?.abort();
+  };
+  const runWithAiOverlay = async (overlay, task) => {
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    setAiOverlay({
+      title: overlay.title,
+      message: overlay.message,
+      note: overlay.note || (lang === 'zh' ? '请不要关闭此提示；若关闭，将中断当前 AI 操作。' : 'Please do not close this prompt. Closing it will interrupt the AI action.'),
+      cancelLabel: overlay.cancelLabel || (lang === 'zh' ? '关闭并中断' : 'Close and cancel'),
+    });
+    try {
+      return await task(controller.signal);
+    } catch (error) {
+      if (isAbortError(error)) {
+        note(lang === 'zh' ? '已中断当前 AI 操作。' : 'The AI action was cancelled.');
+        return null;
+      }
+      throw error;
+    } finally {
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+      }
+      setAiOverlay(null);
+    }
+  };
   const stat = (status) => ({ draft: lang === 'zh' ? '草稿' : 'Draft', template: t.full, full: t.full, guided: lang === 'zh' ? '引导稿' : 'Guided Draft' }[status] || t.full);
   const setDraft = (patch) => setDraft0((value) => ({ ...cloneDraft(value), ...patch }));
   const gate = (nextIntent) => {
     if (debug || logged) return true;
     setIntent(nextIntent || null);
+    setLoginNotice('');
     setLoginOpen(true);
     return false;
   };
   const left = (kind) => {
-    const limit = kind === 'guided' ? P[plan].gl : P[plan].fl;
-    if (limit === Infinity) return 'Unlimited';
-    const bucket = usageState[plan] || usageState.free;
+    const limit = kind === 'guided' ? P[sessionPlan].gl : P[sessionPlan].fl;
+    if (limit === Infinity) return lang === 'zh' ? '不限' : 'Unlimited';
+    const bucket = usageState[sessionPlan] || usageState.free;
     return `${Math.max(limit - (bucket[kind] || 0), 0)}`;
   };
   const quota = (kind) => {
     if (debug) return true;
-    const limit = kind === 'guided' ? P[plan].gl : P[plan].fl;
+    const limit = kind === 'guided' ? P[sessionPlan].gl : P[sessionPlan].fl;
     if (limit === Infinity) return true;
-    const bucket = usageState[plan] || usageState.free;
+    const bucket = usageState[sessionPlan] || usageState.free;
     if ((bucket[kind] || 0) >= limit) {
       setUpgradeWhy(t.limit);
       nav('pricing');
@@ -406,12 +576,16 @@ export default function App() {
   };
   const useQuota = (kind) => {
     if (debug) return;
-    setUsage((value) => {
-      const next = normalizeUsageState(value, getUsagePeriod());
-      const bucket = next[plan] || next.free;
+    const key = sessionEmail || normalizeEmailKey(email);
+    if (!key) return;
+    setUsageLedger((value) => {
+      const ledger = value && typeof value === 'object' ? { ...value } : {};
+      const next = normalizeUsageState(ledger[key], getUsagePeriod());
+      const bucket = next[sessionPlan] || next.free;
       bucket[kind] = (bucket[kind] || 0) + 1;
-      next[plan] = bucket;
-      return next;
+      next[sessionPlan] = bucket;
+      ledger[key] = next;
+      return ledger;
     });
   };
   function mergeGuideSectionDrafts(item) {
@@ -430,11 +604,13 @@ export default function App() {
     };
   };
   const saveItem = (item) => {
+    const ownerEmail = sessionEmail || normalizeEmailKey(email) || (debug ? 'local@debug' : '');
+    const nextItem = { ...item, ownerEmail };
     setItems((value) => {
       const list0 = Array.isArray(value) ? value : [];
-      return list0.some((entry) => entry.id === item.id) ? list0.map((entry) => (entry.id === item.id ? item : entry)) : [item, ...list0];
+      return list0.some((entry) => entry.id === nextItem.id) ? list0.map((entry) => (entry.id === nextItem.id ? nextItem : entry)) : [nextItem, ...list0];
     });
-    setCurId(item.id);
+    setCurId(nextItem.id);
   };
   const open = (item) => {
     setCurId(item.id);
@@ -447,10 +623,13 @@ export default function App() {
     setGuideBriefs({});
     setGuideReviews({});
     setGuideBriefLoading({});
+    setGapFields([]);
+    setRunBusyMode('');
     setStep('s0');
     nav('editor');
   };
   const openFreshIssue = () => {
+    if (!gate({ kind: 'new' })) return;
     setCurId(null);
     setDraft0(cloneDraft());
     setGuide({});
@@ -463,6 +642,8 @@ export default function App() {
     setGuideReviews({});
     setGuideBriefLoading({});
     setPending(null);
+    setGapFields([]);
+    setRunBusyMode('');
     setStep('s0');
     nav('new-issue');
   };
@@ -479,6 +660,8 @@ export default function App() {
     setGuideBriefs({});
     setGuideReviews({});
     setGuideBriefLoading({});
+    setGapFields([]);
+    setRunBusyMode('');
     setStep('s0');
     nav('guided');
   };
@@ -502,9 +685,22 @@ export default function App() {
     saveItem(item);
     note(t.saved);
   };
+  const openEditorForCurrentIssue = (message) => {
+    if (cur) {
+      setCurId(cur.id);
+      nav('editor');
+      if (message) note(message);
+      return true;
+    }
+    return false;
+  };
   const identify = async () => {
     try {
-      const response = await problemApi.identifyBasics({ text: draft.naturalInput, locale: lang });
+      const response = await runWithAiOverlay({
+        title: lang === 'zh' ? 'AI 正在生成基础信息' : 'AI is identifying the basic information',
+        message: lang === 'zh' ? '请不要关闭此提示。当前页面已锁定，关闭后会中断本次基础信息识别。' : 'Please keep this prompt open. The page is locked while the basic information is being identified. Closing it will interrupt the request.',
+      }, (signal) => problemApi.identifyBasics({ text: draft.naturalInput, locale: lang, signal }));
+      if (!response) return;
       setDraft(response.data || {});
       note(t.identified);
     } catch (error) {
@@ -534,6 +730,7 @@ export default function App() {
     setGuideBriefs({});
     setGuideReviews({});
     setGuideBriefLoading({});
+    setGapFields([]);
     setStep('s0');
     nav('guided');
     note(t.guidedDone);
@@ -541,37 +738,66 @@ export default function App() {
   const run = async (mode, skipLogin) => {
     const kind = mode === 'guided' ? 'guided' : mode;
     if (!skipLogin && !gate({ kind: 'run', mode })) return;
-    if (!quota(kind)) return;
-    if (mode === 'guided') {
-      useQuota('guided');
-      startGuidedIssue();
+    if (mode === 'full' && fullGenerationLocked) {
+      openEditorForCurrentIssue(fullGenerationLockReason);
       return;
     }
+    if (!quota(kind)) return;
+    if (mode === 'guided') {
+      setRunBusyMode('guided');
+      try {
+        useQuota('guided');
+        startGuidedIssue();
+      } finally {
+        setRunBusyMode('');
+      }
+      return;
+    }
+    setRunBusyMode('full');
     try {
-      const response = await problemApi.generateFullReport({ problemId: cur?.id, basic: draft, locale: lang, issueId: cur?.id, createdAt: cur?.createdAt, guidedAnswers: resolvedGuide });
+      const response = await runWithAiOverlay({
+        title: lang === 'zh' ? 'AI 正在生成完整报告' : 'AI is generating the full report',
+        message: lang === 'zh' ? '请不要关闭此提示。当前页面已锁定，关闭后会中断本次完整报告生成。' : 'Please keep this prompt open. The page is locked while the full report is being generated. Closing it will interrupt the request.',
+      }, (signal) => problemApi.generateFullReport({ problemId: cur?.id, basic: draft, locale: lang, issueId: cur?.id, createdAt: cur?.createdAt, guidedAnswers: resolvedGuide, signal }));
+      if (!response) return;
       const item = response.data;
       if (cur?.createdAt) item.createdAt = cur.createdAt;
       item.updatedAt = Date.now();
       saveItem(item);
       useQuota(kind);
+      setGapFields([]);
       nav('editor');
       note(t.fullDone);
     } catch (error) {
       fail('AI failed', error);
+    } finally {
+      setRunBusyMode('');
     }
   };
   const req = async (mode) => {
+    if (mode === 'full' && fullGenerationLocked) {
+      openEditorForCurrentIssue(fullGenerationLockReason);
+      return;
+    }
     try {
-      const response = await problemApi.checkInfo({ problemId: cur?.id, basic: draft, locale: lang, labels: t });
+      const response = await runWithAiOverlay({
+        title: lang === 'zh' ? 'AI 正在检查基础信息' : 'AI is checking the required information',
+        message: lang === 'zh' ? '请不要关闭此提示。当前页面已锁定，关闭后会中断本次基础信息检查。' : 'Please keep this prompt open. The page is locked while the required information is checked. Closing it will interrupt the request.',
+      }, (signal) => problemApi.checkInfo({ problemId: cur?.id, basic: draft, locale: lang, labels: t, signal }));
+      if (!response) return;
       if (response.data?.missingFields?.length) {
         setPending(mode);
+        setGapFields(response.data.missingFields);
         nav('info-gap');
         return;
       }
+      setGapFields([]);
       run(mode);
     } catch (error) {
-      if (miss(draft, t).length) {
+      const fallbackMissing = miss(draft, t);
+      if (fallbackMissing.length) {
         setPending(mode);
+        setGapFields(fallbackMissing);
         nav('info-gap');
         return;
       }
@@ -582,6 +808,7 @@ export default function App() {
     if (!pending) return;
     const mode = pending;
     setPending(null);
+    setGapFields([]);
     await run(mode);
   };
   const persistGuideStep = async ({ showToast = true, answerOverride = null, overrideSection = null, sectionTextOverride = null, markAutoSaved = false } = {}) => {
@@ -658,23 +885,42 @@ export default function App() {
     if (!currentGuide) return;
     setGuideGenerateBusy(true);
     try {
-      const response = await problemApi.generateGuidedSection({
-        problemId: cur?.id,
-        stepCode: currentGuide.key,
-        input: currentGuideInput,
-        currentSection: previewText,
-        basic: draft,
-        locale: lang,
+      const response = await runWithAiOverlay({
+        title: lang === 'zh' ? `AI 正在生成 ${sectionTitle(currentGuideSection, lang)} 报告` : `AI is generating ${sectionTitle(currentGuideSection, lang)}`,
+        message: lang === 'zh' ? '请不要关闭此提示。当前页面已锁定，关闭后会中断本步骤报告生成与评审。' : 'Please keep this prompt open. The page is locked while the current section is generated and reviewed. Closing it will interrupt the request.',
+      }, async (signal) => {
+        const generatedResponse = await problemApi.generateGuidedSection({
+          problemId: cur?.id,
+          stepCode: currentGuide.key,
+          input: currentGuideInput,
+          currentSection: previewText,
+          basic: draft,
+          locale: lang,
+          signal,
+        });
+        const generated = String(generatedResponse?.data?.content || '').trim();
+        if (!generated) return generatedResponse;
+        const reviewResponse = await problemApi.reviewGuidedSection({ problemId: cur?.id, stepCode: currentGuide.key, reportContent: generated, locale: lang, signal });
+        return { ...generatedResponse, reviewData: reviewResponse?.data };
       });
+      if (!response) return;
       const generated = String(response?.data?.content || '').trim();
       if (!generated) {
         note(guidedText.generateFallback);
         return;
       }
-      const aiReview = normalizeGuideAnalysisData(response?.data?.analysis, lang);
+      const d1Override = currentGuide.key === 's0' ? buildD1SectionOverrideFromAi(response?.data?.sectionOverride ? null : response?.data, lang) : null;
+      const nextOverrideSection = response?.data?.sectionOverride || d1Override;
+      const aiReview = normalizeGuideAnalysisData(response?.reviewData || response?.data?.analysis, lang);
       const fallbackReview = buildGuideReview({ stepKey: currentGuide.key, answer: generated, basic: draft, locale: lang });
-      const nextReview = (aiReview.goodPoints.length || aiReview.improvePoints.length || aiReview.missingItems.length || aiReview.measures.length)
-        ? aiReview
+      const nextReview = (aiReview.goodPoints.length || aiReview.improvePoints.length || aiReview.missingItems.length || aiReview.measures.length || aiReview.conclusion)
+        ? {
+            ...aiReview,
+            goodPoints: aiReview.goodPoints.length ? aiReview.goodPoints : fallbackReview.checks.filter((item) => item.sev === 'success').map((item) => item.t),
+            improvePoints: aiReview.improvePoints.length ? aiReview.improvePoints : fallbackReview.checks.filter((item) => item.sev === 'warning' || item.sev === 'info').map((item) => `${item.t}：${item.d}`),
+            missingItems: aiReview.missingItems.length ? aiReview.missingItems : fallbackReview.checks.filter((item) => item.sev === 'blocker').map((item) => `${item.t}：${item.d}`),
+            measures: aiReview.measures.length ? aiReview.measures : fallbackReview.suggestions,
+          }
         : {
             goodPoints: fallbackReview.checks.filter((item) => item.sev === 'success').map((item) => item.t),
             improvePoints: fallbackReview.checks.filter((item) => item.sev === 'warning' || item.sev === 'info').map((item) => `${item.t}：${item.d}`),
@@ -691,12 +937,15 @@ export default function App() {
       setGuideReviews((value) => ({ ...value, [currentGuide.key]: nextReview }));
       setGuideSectionDrafts((value) => ({ ...value, [currentGuideSection]: generated }));
       setGuideSectionOverrides((value) => {
+        if (nextOverrideSection) {
+          return { ...value, [currentGuideSection]: nextOverrideSection };
+        }
         const nextValue = { ...value };
         delete nextValue[currentGuideSection];
         return nextValue;
       });
       setGuideAutoSaveState('saving');
-      await persistGuideStep({ showToast: false, answerOverride: generated, sectionTextOverride: generated, markAutoSaved: true });
+      await persistGuideStep({ showToast: false, answerOverride: generated, sectionTextOverride: generated, overrideSection: nextOverrideSection, markAutoSaved: true });
       note(guidedText.generateDone);
     } catch (error) {
       fail('AI generate failed', error);
@@ -722,37 +971,63 @@ export default function App() {
     saveItem(item);
     void reportApi.updateSection({ reportId: item.id, sectionCode: code0, content: value });
   };
+  const contactConsultation = (skipLogin) => {
+    if (!skipLogin && !gate({ kind: 'contact' })) return;
+    nav('help');
+    note(lang === 'zh' ? '请在帮助中心查看联系与咨询信息。' : 'See the Help Center for contact and consultation details.');
+  };
   const sub = (nextPlan, skipLogin) => {
     if (nextPlan === 'free') {
-      setPlan('free');
-      nav('dashboard');
+      if (!skipLogin && !gate({ kind: 'sub', plan: nextPlan })) return;
+      nav('new-issue');
+      return;
+    }
+    if (nextPlan === 'enterprise') {
+      contactConsultation(skipLogin);
       return;
     }
     if (!skipLogin && !gate({ kind: 'sub', plan: nextPlan })) return;
     setCheckout(nextPlan);
-    setCycle('monthly');
+    setCycle(lang === 'zh' ? 'yearly' : 'monthly');
     nav('subscription');
   };
   const send = async () => {
     if (!String(email || '').includes('@')) {
-      note('email?');
+      const message = lang === 'zh' ? '请输入有效邮箱地址。' : 'Please enter a valid email address.';
+      setLoginNotice(message);
+      note(message);
       return;
     }
+    setAuthBusy('send');
     try {
-      const response = await authApi.sendEmailCode({ email });
-      note(response.message || DEFAULT_LOGIN_CODE);
+      const response = await authApi.sendEmailCode({ email, locale: lang });
+      const message = response.message || (lang === 'zh' ? '已发送，若长时间没有收到验证码，请检查垃圾邮件。' : 'Verification code sent. If it does not arrive soon, please check your spam folder.');
+      setLoginNotice(message);
+      note(message);
     } catch (error) {
       fail('Email send failed', error);
+    } finally {
+      setAuthBusy('');
     }
   };
   const login = async () => {
+    setAuthBusy('verify');
     try {
-      const response = await authApi.verifyEmailCode({ email, code });
+      const response = await authApi.verifyEmailCode({ email, code, locale: lang });
       if (!response.ok) {
-        note('code?');
+        const message = response.message || (lang === 'zh' ? '验证码无效或已过期，请重新获取。' : 'The verification code is invalid or expired. Please request a new one.');
+        setLoginNotice(message);
+        note(message);
         return;
       }
-      setLogged(true);
+      const account = response.account || { email, plan: 'free', role: 'trial' };
+      const emailKey = normalizeEmailKey(account.email || email);
+      setSession(account);
+      if (emailKey && account.plan && account.plan !== 'enterprise') {
+        setAccountPlans((value) => ({ ...(value || {}), [emailKey]: account.plan }));
+      }
+      setLoginNotice('');
+      setCode('');
       setLoginOpen(false);
       note(t.loggedIn);
       const nextIntent = intent;
@@ -760,15 +1035,25 @@ export default function App() {
       if (!nextIntent) return;
       if (nextIntent.kind === 'run') run(nextIntent.mode, true);
       if (nextIntent.kind === 'sub') sub(nextIntent.plan, true);
+      if (nextIntent.kind === 'contact') contactConsultation(true);
       if (nextIntent.kind === 'assemble') assemble(true);
+      if (nextIntent.kind === 'new') openFreshIssue();
     } catch (error) {
       fail('Login failed', error);
+    } finally {
+      setAuthBusy('');
     }
   };
   const doSub = async () => {
     try {
       await billingApi.createCheckoutSession({ plan: checkout, cycle, email });
-      setPlan(checkout);
+      const targetEmail = normalizeEmailKey(session?.email || email);
+      if (targetEmail) {
+        setAccountPlans((value) => ({ ...(value || {}), [targetEmail]: checkout }));
+      }
+      if (session) {
+        setSession((value) => value ? { ...value, plan: checkout, role: checkout === 'pro' ? 'pro' : value.role } : value);
+      }
       nav('success');
       note(t.subDone);
     } catch (error) {
@@ -777,7 +1062,7 @@ export default function App() {
   };
   const out = async () => {
     if (!cur) return;
-    const format = P[plan].exp.includes(exportFormat) ? exportFormat : P[plan].exp[0];
+    const format = P[sessionPlan].exp.includes(exportFormat) ? exportFormat : P[sessionPlan].exp[0];
     setExportBusy(true);
     try {
       await exportReportFile({ issue: cur, format, locale: lang, keepTags });
@@ -790,8 +1075,35 @@ export default function App() {
     }
   };
   const qp = (value) => ({ yes: t.yes, no: t.no, limited: t.limited, trial: t.trial, pdf: 'PDF', all: t.all, coming: lang === 'zh' ? '敬请期待' : 'Coming Soon' }[value] || value);
-  const missing = miss(draft, t);
+  const missing = gapFields.length ? gapFields : miss(draft, t);
   const planItems = pricingText.planItems;
+  const planCards = pricingText.cards;
+  const selectedCurrency = currency === 'USD' ? 'USD' : 'CNY';
+  const displayCycle = cycle === 'quarterly' ? 'quarterly' : cycle === 'yearly' ? 'yearly' : 'monthly';
+  const getPlanPriceLabel = (plan) => {
+    if (plan === 'free') return planCards.free.price[selectedCurrency];
+    if (plan === 'pro') return planCards.pro.cyclePrices[selectedCurrency][displayCycle];
+    return planCards.enterprise.price[selectedCurrency];
+  };
+  const getPlanButtonLabel = (plan) => {
+    if (plan === 'free') return planCards.free.button;
+    if (plan === 'pro') {
+      if (sessionPlan === 'enterprise') return planCards.pro.buttonEnterprise;
+      if (sessionPlan === 'pro') return planCards.pro.buttonCurrent;
+      return planCards.pro.buttonDefault;
+    }
+    return planCards.enterprise.button;
+  };
+  const currentPlanStatusText = sessionPlan === 'pro' && session?.proExpireAt
+    ? `${currentPlanLabel} · ${lang === 'zh' ? '有效期至' : 'Valid until'} ${String(session.proExpireAt).slice(0, 10)}`
+    : currentPlanLabel;
+  const currentPlanStatusDescription = logged
+    ? (sessionPlan === 'enterprise'
+      ? (lang === 'zh' ? '企业版已开通，可直接联系咨询企业模板、私有化部署与培训服务。' : 'Enterprise is active. You can directly discuss template customization, private deployment, and training.')
+      : sessionPlan === 'pro'
+        ? (lang === 'zh' ? '专业版已开通，可继续使用更高额度与更多导出格式。' : 'Pro is active with higher limits and more export formats.')
+        : (lang === 'zh' ? '当前为普通版，可继续试用或升级专业版。' : 'You are on Free. Continue the trial or upgrade to Pro.'))
+    : pricingText.versionStatusEmpty;
   const basicInfoCards = [
     { label: t.title, value: draft.title || t.untitled },
     { label: t.product, value: draft.productName || '--' },
@@ -852,27 +1164,27 @@ export default function App() {
               <h3>{guidedText.promptTitle}</h3>
             </div>
           </div>
-          {guideBriefLoading[step] ? <div className='helper-inline top-gap'>{guidedText.briefLoading}</div> : null}
+          {!fixedGuidance && guideBriefLoading[step] ? <div className='helper-inline top-gap'>{guidedText.briefLoading}</div> : null}
           <div className='helper-inline top-gap'>
-            {displayGuideBrief.summary}
+            {fixedGuidance?.intro || displayGuideBrief.summary}
           </div>
           <div className='helper-strip top-gap guided-brief-grid'>
             <div>
-              <strong>{lang === 'zh' ? '主要工作' : 'Main Work'}</strong>
+              <strong>{fixedGuidance?.sections?.[0]?.title || (lang === 'zh' ? '主要工作' : 'Main Work')}</strong>
               <div className='plain-list top-gap'>
-                {(displayGuideBrief.workItems || []).map((item) => <div key={item}>{item}</div>)}
+                {((fixedGuidance?.sections?.[0]?.items) || (displayGuideBrief.workItems || [])).map((item) => <div key={item}>{item}</div>)}
               </div>
             </div>
             <div>
-              <strong>{guidedText.hintsTitle}</strong>
+              <strong>{fixedGuidance?.sections?.[1]?.title || guidedText.hintsTitle}</strong>
               <div className='plain-list top-gap'>
-                {(displayGuideBrief.principles || []).map((item) => <div key={item}>{item}</div>)}
+                {((fixedGuidance?.sections?.[1]?.items) || (displayGuideBrief.principles || [])).map((item) => <div key={item}>{item}</div>)}
               </div>
             </div>
             <div>
-              <strong>{lang === 'zh' ? '输出要求' : 'Deliverables'}</strong>
+              <strong>{fixedGuidance?.sections?.[2]?.title || (lang === 'zh' ? '输出要求' : 'Deliverables')}</strong>
               <div className='plain-list top-gap'>
-                {(displayGuideBrief.deliverables || []).map((item) => <div key={item}>{item}</div>)}
+                {((fixedGuidance?.sections?.[2]?.items) || (displayGuideBrief.deliverables || [])).map((item) => <div key={item}>{item}</div>)}
               </div>
             </div>
           </div>
@@ -881,14 +1193,15 @@ export default function App() {
           <div className='section-header'>
             <div>
               <div className='eyebrow'>{guidedText.generateTitle}</div>
-              <h3>{guidedText.inputTitle}</h3>
-              <p className='muted'>{guidedText.inputHelper}</p>
+              <h3>{inputPanelTitle}</h3>
+              <p className='muted'>{inputPanelHelper}</p>
             </div>
             <button className='button secondary' onClick={generateGuideSection} disabled={guideGenerateBusy}>
               {guideGenerateBusy ? guidedText.generateBusy : guidedText.generateAction}
             </button>
           </div>
-          <textarea className='top-gap guided-supplement-area' placeholder={guidedText.inputPlaceholder} value={currentGuideInput} onChange={(event) => setGuideInputs((value) => ({ ...value, [step]: event.target.value }))} />
+          {guideGenerateBusy ? <div className='helper-inline top-gap'>{lang === 'zh' ? 'AI 正在结合基础信息与当前输入生成本步骤报告，并同步进行评审分析。' : 'AI is generating the current step report and running the review analysis.'}</div> : null}
+          <textarea className='top-gap guided-supplement-area' placeholder={inputPanelPlaceholder} value={currentGuideInput} onChange={(event) => setGuideInputs((value) => ({ ...value, [step]: event.target.value }))} />
         </div>
         <div className='guided-block top-gap'>
           <div className='section-header'>
@@ -900,15 +1213,23 @@ export default function App() {
             <div className={`guided-inline-status ${guideAutoSaveState}`}>{guideAutoSaveLabel}</div>
           </div>
           <div className='guided-preview-shell top-gap'>
-            <div className='guided-preview-tip'>{guidedText.previewEditableHint}</div>
-            <StructuredReportView
-              issue={guidedPreviewIssue}
-              locale={lang}
-              keepTags={keepTags}
-              sectionCode={currentGuideSection}
-              editable
-              onSectionChange={updateGuideSectionOverride}
-            />
+            {shouldHoldEmptyGuidePreview ? (
+              <div className='guided-preview-empty'>
+                {lang === 'zh' ? '首次打开 D1 时不自动生成预览。请填写信息输入框后点击“AI生成报告”。' : 'D1 preview is empty on first open. Fill the input box and click Generate with AI.'}
+              </div>
+            ) : (
+              <>
+                <div className='guided-preview-tip'>{guidedText.previewEditableHint}</div>
+                <StructuredReportView
+                  issue={guidedPreviewIssue}
+                  locale={lang}
+                  keepTags={keepTags}
+                  sectionCode={currentGuideSection}
+                  editable
+                  onSectionChange={updateGuideSectionOverride}
+                />
+              </>
+            )}
           </div>
         </div>
         <div className='guided-block top-gap'>
@@ -919,6 +1240,7 @@ export default function App() {
               <p className='muted'>{currentGuideReview ? (guideMissing.length ? guidedText.logicSubtitle : guidedText.logicPass) : guidedText.reviewEmpty}</p>
             </div>
           </div>
+          {guideConclusion ? <div className='helper-inline top-gap'>{guideConclusion}</div> : null}
           <div className='guided-review-grid top-gap guided-review-grid-four'>
             <div className='guided-review-column good'>
               <div className='guided-review-head'>{guidedText.strengthsTitle}</div>
@@ -965,16 +1287,16 @@ export default function App() {
     </section>
   ) : null;
 
-  return <div className='app-shell'><div className='background-grid' /><header className='topbar'><button className='brand' onClick={() => nav('dashboard')}><div className='brand-mark'>8D</div><div><strong>{lang === 'zh' ? '8D问题解决AI助手' : '8D AI Copilot'}</strong><small>{lang === 'zh' ? '制造业问题解决工具' : 'Manufacturing issue-solving tool'}</small></div></button><nav className='topnav'><button className={`nav-button ${view === 'dashboard' ? 'nav-active' : ''}`} onClick={() => nav('dashboard')}>{t.home}</button><button className={`nav-button ${view === 'new-issue' ? 'nav-active' : ''}`} onClick={openFreshIssue}>{t.new}</button><button className={`nav-button ${view === 'records' ? 'nav-active' : ''}`} onClick={() => nav('records')}>{t.records}</button><button className={`nav-button ${view === 'pricing' ? 'nav-active' : ''}`} onClick={() => nav('pricing')}>{t.pricing}</button><button className={`nav-button ${view === 'help' ? 'nav-active' : ''}`} onClick={() => nav('help')}>{t.help}</button></nav><div className='header-actions'><button className='mini-panel' onClick={() => setLang((value) => value === 'zh' ? 'en' : 'zh')}>{t.language} <strong>{lang === 'zh' ? 'ZH' : 'EN'}</strong></button><button className='mini-panel' onClick={() => setTheme((value) => value === 'light' ? 'dark' : 'light')}>{theme === 'light' ? t.light : t.dark}</button><div className='plan-badge current-plan'>{t.plan}: {t[plan]}</div>{debug ? <div className='plan-badge debug-badge'>{t.debug}</div> : logged ? <button className='button ghost' onClick={() => setLogged(false)}>{t.logout}</button> : <button className='button primary' onClick={() => setLoginOpen(true)}>{t.login}</button>}</div></header><main className='page-shell'>
-  {view === 'dashboard' && <div className='pricing-stack'><section className='card hero-card accent-card'><div className='hero-copy'><div className='eyebrow'>{dashboardText.eyebrow}</div><h1>{dashboardText.title}</h1><p>{dashboardText.description}</p><div className='hero-actions wrap-actions'><button className='button primary' onClick={openFreshIssue}>{t.genFull}</button><button className='button secondary' onClick={openFreshIssue}>{t.guided}</button></div>{debug ? <p className='helper-inline debug-text'>{dashboardText.debugHint}</p> : null}</div><div className='hero-metrics'><div className='stat-card'><div className='eyebrow'>{t.plan}</div><strong>{t[plan]}</strong></div><div className='stat-card'><div className='eyebrow'>{t.recent}</div><strong>{recent.length}</strong></div><div className='stat-card'><div className='eyebrow'>{t.quota}</div><strong>{`${t.full}: ${left('full')} / ${t.flow}: ${left('guided')}`}</strong></div></div></section><section className='dashboard-grid'><div className='card recent-card'><div className='section-header'><div><div className='eyebrow'>{dashboardText.recordsEyebrow}</div><h2>{t.recent}</h2></div><button className='link-button' onClick={() => nav('records')}>{t.allRecords}</button></div><div className='issue-list top-gap'>{recent.length ? recent.map((item) => <button className='issue-row' key={item.id} onClick={() => open(item)}><div><strong>{item.title}</strong><p>{item.basic.productName || item.basic.customer || '--'}</p></div><div className='issue-meta'><div className='status-pill'>{stat(item.status)}</div><small>{fmt(item.updatedAt, lang)}</small></div></button>) : <div className='empty-state'>{t.emptyRecords}</div>}</div></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{dashboardText.quotaEyebrow}</div><h2>{t.quota}</h2></div></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{t.full}</strong><br />{left('full')}</div><div className='helper-inline'><strong>{t.flow}</strong><br />{left('guided')}</div><div className='helper-inline'><strong>{t.pricing}</strong><br />{plan === 'pro' ? (lang === 'zh' ? '专业版按月刷新' : 'Resets monthly for Pro') : (lang === 'zh' ? '基础版试用' : 'Basic trial quota')}</div></div></div></section></div>}
-  {view === 'new-issue' && <section className='workspace-grid single-column'><div className='page-heading'><div className='eyebrow'>{newIssueText.pageEyebrow}</div><h1>{t.newTitle}</h1></div><div className='card form-card'><div className='section-header'><div><h2>{t.natural}</h2><p className='muted'>{newIssueText.helper}</p></div><button className='button secondary' onClick={identify}>{t.identify}</button></div><textarea value={draft.naturalInput} onChange={(event) => setDraft({ naturalInput: event.target.value })} /></div><div className='card form-card'><div className='grid-two compact-gap'><Field label={t.title}><input value={draft.title} onChange={(event) => setDraft({ title: event.target.value })} /></Field><Field label={t.product}><input value={draft.productName} onChange={(event) => setDraft({ productName: event.target.value })} /></Field><Field label={t.part}><input value={draft.partNo} onChange={(event) => setDraft({ partNo: event.target.value })} /></Field><Field label={t.customer}><input value={draft.customer} onChange={(event) => setDraft({ customer: event.target.value })} /></Field><Field label={t.date}><input type='date' value={draft.foundDate} onChange={(event) => setDraft({ foundDate: event.target.value })} /></Field><Field label={t.location}><input value={draft.foundLocation} onChange={(event) => setDraft({ foundLocation: event.target.value })} /></Field><Field wide label={t.issue}><textarea value={draft.issueDesc} onChange={(event) => setDraft({ issueDesc: event.target.value })} /></Field><Field label={t.standard}><textarea value={draft.standardDesc} onChange={(event) => setDraft({ standardDesc: event.target.value })} /></Field><Field label={t.actual}><textarea value={draft.actualDesc} onChange={(event) => setDraft({ actualDesc: event.target.value })} /></Field><Field label={t.scope}><input value={draft.lotScope} onChange={(event) => setDraft({ lotScope: event.target.value })} /></Field><Field label={t.risk}><select value={draft.riskLevel} onChange={(event) => setDraft({ riskLevel: event.target.value })}>{RK.map((item) => <option key={item[0]} value={item[0]}>{pick(RK, item[0], lang)}</option>)}</select></Field><Field label={t.templateGroup}><select value={draft.templateGroup} onChange={(event) => setDraft({ templateGroup: event.target.value })}>{TM.map((item) => <option key={item[0]} value={item[0]}>{pick(TM, item[0], lang)}</option>)}</select></Field><Field label={t.contain}><textarea value={draft.containmentDesc} onChange={(event) => setDraft({ containmentDesc: event.target.value })} /></Field><Field label={t.cause}><textarea value={draft.clueDesc} onChange={(event) => setDraft({ clueDesc: event.target.value })} /></Field><Field wide label={t.action}><textarea value={draft.actionDesc} onChange={(event) => setDraft({ actionDesc: event.target.value })} /></Field></div><div className='helper-strip'><div><strong>{t.summary}</strong><p className='muted'>{draft.title || t.untitled}</p></div><div><strong>{t.risk}</strong><p className='muted'>{pick(RK, draft.riskLevel, lang)}</p></div><div><strong>{t.templateGroup}</strong><p className='muted'>{pick(TM, draft.templateGroup, lang)}</p></div></div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={saveDraft}>{t.save}</button><button className='button primary' onClick={() => req('full')}>{t.genFull}</button><button className='button secondary' onClick={() => req('guided')}>{t.guided}</button></div></div></section>}
-  {view === 'info-gap' && <section className='card warning-card'><div className='page-heading'><div className='eyebrow'>{statusText.gapEyebrow}</div><h1>{t.gap}</h1></div><div className='plain-list top-gap'>{missing.map((item) => <div className='validation-item warning' key={item}><strong>{item}</strong></div>)}</div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={() => nav('new-issue')}>{t.back}</button><button className='button primary' onClick={cont}>{t.continue}</button></div></section>}
+return <div className='app-shell'><div className='background-grid' /><header className='topbar'><button className='brand' onClick={() => nav('dashboard')}><div className='brand-mark'>8D</div><div><strong>{lang === 'zh' ? '8D问题解决AI助手' : '8D AI Copilot'}</strong><small>{lang === 'zh' ? '制造业问题解决工具' : 'Manufacturing issue-solving tool'}</small></div></button><nav className='topnav'><button className={`nav-button ${view === 'dashboard' ? 'nav-active' : ''}`} onClick={() => nav('dashboard')}>{t.home}</button><button className={`nav-button ${view === 'new-issue' ? 'nav-active' : ''}`} onClick={openFreshIssue}>{t.new}</button><button className={`nav-button ${view === 'records' ? 'nav-active' : ''}`} onClick={() => nav('records')}>{t.records}</button><button className={`nav-button ${view === 'pricing' ? 'nav-active' : ''}`} onClick={() => nav('pricing')}>{t.pricing}</button><button className={`nav-button ${view === 'help' ? 'nav-active' : ''}`} onClick={() => nav('help')}>{t.help}</button></nav><div className='header-actions'><button className='mini-panel' onClick={() => setLang((value) => value === 'zh' ? 'en' : 'zh')}>{t.language} <strong>{lang === 'zh' ? 'ZH' : 'EN'}</strong></button><button className='mini-panel' onClick={() => setTheme((value) => value === 'light' ? 'dark' : 'light')}>{theme === 'light' ? t.light : t.dark}</button><div className='plan-badge current-plan'>{t.plan}: {currentPlanLabel}</div>{session?.email ? <div className='mini-panel'>{session.email}</div> : null}{debug ? <div className='plan-badge debug-badge'>{t.debug}</div> : logged ? <button className='button ghost' onClick={() => { setSession(null); setCode(''); setLoginNotice(''); }}>{t.logout}</button> : <button className='button primary' onClick={() => { setLoginNotice(''); setLoginOpen(true); }}>{t.login}</button>}</div></header><main className='page-shell'>
+{view === 'dashboard' && <div className='pricing-stack'><section className='card hero-card accent-card'><div className='hero-copy'><div className='eyebrow'>{dashboardText.eyebrow}</div><h1>{dashboardText.title}</h1><p>{dashboardText.description}</p><div className='hero-actions wrap-actions'><button className='button primary' onClick={openFreshIssue}>{t.genFull}</button><button className='button secondary' onClick={openFreshIssue}>{t.guided}</button></div>{debug ? <p className='helper-inline debug-text'>{dashboardText.debugHint}</p> : null}</div><div className='hero-metrics'><div className='stat-card'><div className='eyebrow'>{t.plan}</div><strong>{currentPlanLabel}</strong></div><div className='stat-card'><div className='eyebrow'>{t.recent}</div><strong>{recent.length}</strong></div><div className='stat-card'><div className='eyebrow'>{t.quota}</div><strong>{`${t.full}: ${left('full')} / ${t.flow}: ${left('guided')}`}</strong></div></div></section><section className='dashboard-grid'><div className='card recent-card'><div className='section-header'><div><div className='eyebrow'>{dashboardText.recordsEyebrow}</div><h2>{t.recent}</h2></div><button className='link-button' onClick={() => nav('records')}>{t.allRecords}</button></div><div className='issue-list top-gap'>{recent.length ? recent.map((item) => <button className='issue-row' key={item.id} onClick={() => open(item)}><div><strong>{item.title}</strong><p>{item.basic.productName || item.basic.customer || '--'}</p></div><div className='issue-meta'><div className='status-pill'>{stat(item.status)}</div><small>{fmt(item.updatedAt, lang)}</small></div></button>) : <div className='empty-state'>{logged ? t.emptyRecords : (lang === 'zh' ? '请先使用邮箱登录后查看个人问题记录。' : 'Sign in with email to view your issue records.')}</div>}</div></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{dashboardText.quotaEyebrow}</div><h2>{t.quota}</h2></div></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{t.full}</strong><br />{left('full')}</div><div className='helper-inline'><strong>{t.flow}</strong><br />{left('guided')}</div><div className='helper-inline'><strong>{t.pricing}</strong><br />{planResetLabel(sessionPlan, lang)}</div></div></div></section></div>}
+  {view === 'new-issue' && <section className='workspace-grid single-column'><div className='page-heading'><div className='eyebrow'>{newIssueText.pageEyebrow}</div><h1>{t.newTitle}</h1></div><div className='card form-card'><div className='section-header'><div><h2>{t.natural}</h2><p className='muted'>{newIssueText.helper}</p></div><button className='button secondary' onClick={identify}>{t.identify}</button></div><textarea value={draft.naturalInput} onChange={(event) => setDraft({ naturalInput: event.target.value })} /></div><div className='card form-card'><div className='grid-two compact-gap'><Field label={t.title}><input value={draft.title} onChange={(event) => setDraft({ title: event.target.value })} /></Field><Field label={t.product}><input value={draft.productName} onChange={(event) => setDraft({ productName: event.target.value })} /></Field><Field label={t.part}><input value={draft.partNo} onChange={(event) => setDraft({ partNo: event.target.value })} /></Field><Field label={t.customer}><input value={draft.customer} onChange={(event) => setDraft({ customer: event.target.value })} /></Field><Field label={t.date}><input type='date' value={draft.foundDate} onChange={(event) => setDraft({ foundDate: event.target.value })} /></Field><Field label={t.location}><input value={draft.foundLocation} onChange={(event) => setDraft({ foundLocation: event.target.value })} /></Field><Field wide label={t.issue}><textarea value={draft.issueDesc} onChange={(event) => setDraft({ issueDesc: event.target.value })} /></Field><Field label={t.standard}><textarea value={draft.standardDesc} onChange={(event) => setDraft({ standardDesc: event.target.value })} /></Field><Field label={t.actual}><textarea value={draft.actualDesc} onChange={(event) => setDraft({ actualDesc: event.target.value })} /></Field><Field label={t.scope}><input value={draft.lotScope} onChange={(event) => setDraft({ lotScope: event.target.value })} /></Field><Field label={t.risk}><select value={draft.riskLevel} onChange={(event) => setDraft({ riskLevel: event.target.value })}>{RK.map((item) => <option key={item[0]} value={item[0]}>{pick(RK, item[0], lang)}</option>)}</select></Field><Field label={t.templateGroup}><select value={draft.templateGroup} onChange={(event) => setDraft({ templateGroup: event.target.value })}>{TM.map((item) => <option key={item[0]} value={item[0]}>{pick(TM, item[0], lang)}</option>)}</select></Field><Field label={t.contain}><textarea value={draft.containmentDesc} onChange={(event) => setDraft({ containmentDesc: event.target.value })} /></Field><Field label={t.cause}><textarea value={draft.clueDesc} onChange={(event) => setDraft({ clueDesc: event.target.value })} /></Field><Field wide label={t.action}><textarea value={draft.actionDesc} onChange={(event) => setDraft({ actionDesc: event.target.value })} /></Field></div><div className='helper-strip'><div><strong>{t.summary}</strong><p className='muted'>{draft.title || t.untitled}</p></div><div><strong>{t.risk}</strong><p className='muted'>{pick(RK, draft.riskLevel, lang)}</p></div><div><strong>{t.templateGroup}</strong><p className='muted'>{pick(TM, draft.templateGroup, lang)}</p></div></div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={saveDraft} disabled={Boolean(runBusyMode)}>{t.save}</button><button className='button primary' onClick={() => req('full')} disabled={Boolean(runBusyMode)}>{fullRunButtonLabel}</button><button className='button secondary' onClick={() => req('guided')} disabled={Boolean(runBusyMode)}>{guidedEntryButtonLabel}</button></div>{runBusyMode === 'full' ? <div className='helper-inline top-gap'>{fullRunBusyLabel}</div> : null}{runBusyMode === 'guided' ? <div className='helper-inline top-gap'>{lang === 'zh' ? '正在创建引导式问题记录，请稍候...' : 'Preparing the guided issue flow...'}</div> : null}{fullGenerationLocked ? <div className='helper-inline top-gap'>{fullGenerationLockReason}</div> : null}</div></section>}
+  {view === 'info-gap' && <section className='card warning-card'><div className='page-heading'><div className='eyebrow'>{statusText.gapEyebrow}</div><h1>{t.gap}</h1></div><div className='helper-inline top-gap'>{lang === 'zh' ? '请先补充以下基础信息后再继续。' : 'Please complete the following basic information before continuing.'}</div><div className='plain-list top-gap'>{missing.map((item) => <div className='validation-item warning' key={item}><strong>{item}</strong></div>)}</div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={() => nav('new-issue')} disabled={Boolean(runBusyMode)}>{t.back}</button><button className='button primary' onClick={cont} disabled={Boolean(runBusyMode)}>{runBusyMode === 'full' ? (lang === 'zh' ? 'AI生成中...' : 'Generating...') : t.continue}</button></div></section>}
   {guidedView}
   {view === 'editor' && (cur ? <section className='workspace-grid editor-layout'><div className='card'><div className='page-heading'><div className='eyebrow'>{stat(cur.status)}</div><h1>{t.editor}</h1></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{cur.title}</strong><br />{cur.basic.productName || '--'}</div><div className='helper-inline'><strong>{t.updated}</strong><br />{fmt(cur.updatedAt, lang)}</div><div className='helper-inline'><strong>{t.risk}</strong><br />{pick(RK, cur.basic.riskLevel, lang)}</div></div><div className='hero-actions wrap-actions top-gap'><button className='button ghost' onClick={() => nav('new-issue')}>{t.back}</button>{hasGuidedDraft ? <button className='button secondary' onClick={() => enterGuided(cur)}>{guidedText.openGuided}</button> : null}<button className='button primary' onClick={() => setExportOpen(true)}>{t.export}</button></div><div className='section-header top-gap'><div><div className='eyebrow'>{editorText.previewEyebrow}</div><h3>{lang === 'zh' ? '报告摘要' : 'Report Summary'}</h3></div></div><ReportSummaryCard issue={cur} locale={lang} keepTags={keepTags} /></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{editorText.sectionEyebrow}</div><h2>{cur.title}</h2></div></div><div className='editor-section-tabs top-gap'>{S.map(([code0]) => <button key={code0} className={`segmented ${editorSection === code0 ? 'active' : ''}`} onClick={() => setEditorSection(code0)}>{code0}</button>)}</div><div className='editor-workspace top-gap'>{S.map(([code0]) => <div className={`editor-section-panel ${editorSection === code0 ? 'active' : ''}`} key={code0}><div className='section-card enhanced-section-card'><div className='section-header'><strong>{code0} {sectionTitle(code0, lang)}</strong></div><StructuredReportView issue={cur} locale={lang} keepTags={keepTags} sectionCode={code0} /></div></div>)}</div></div><div className='card'><div className='section-header'><div><div className='eyebrow'>{t.validation}</div><h2>{t.validation}</h2></div></div><div className='validation-list top-gap'>{checks.length ? checks.map((item) => <div className={`validation-item ${item.sev}`} key={item.id}><strong>{item.t}</strong><p>{item.d}</p></div>) : <div className='helper-inline'>{editorText.validationOk}</div>}</div><div className='section-header top-gap'><div><div className='eyebrow'>{lang === 'zh' ? '优化建议' : 'Optimization'}</div><h3>{lang === 'zh' ? '优化清单' : 'Optimization Checklist'}</h3></div></div><div className='plain-list top-gap'>{optimizationItems.length ? optimizationItems.map((item) => <div className='helper-inline' key={item}>{item}</div>) : <div className='helper-inline'>{lang === 'zh' ? '当前未发现新增优化项。' : 'No additional optimization items at the moment.'}</div>}</div></div></section> : <section className='card empty-state'>{t.emptyOpen}</section>)}
-  {view === 'pricing' && <div className='pricing-stack pricing-page'><section className='pricing-header'><div className='page-heading pricing-heading'><div className='eyebrow'>{pricingText.pageEyebrow}</div><h1>{t.pricingTitle}</h1><p>{upgradeWhy || pricingText.introFallback}</p></div></section><section className='pricing-grid pricing-hero-grid'>{['free', 'pro', 'enterprise'].map((key0) => <div className={`card plan-card pricing-tier ${plan === key0 ? 'featured' : ''}`} key={key0}>{key0 === 'pro' ? <div className='pricing-recommend'>{lang === 'zh' ? '推荐' : 'Recommended'}</div> : null}<div className='eyebrow'>{key0 === 'enterprise' ? (lang === 'zh' ? '团队版（预留）' : 'Team (Reserved)') : t[key0]}</div><h2>{key0 === 'enterprise' ? (lang === 'zh' ? '即将推出' : 'Coming Soon') : t[key0]}</h2><div className='price'>{lang === 'zh' ? P[key0].priceZh : P[key0].priceEn}</div><button className={`button ${key0 === 'pro' ? 'primary pricing-cta' : 'ghost pricing-cta'}`} onClick={() => sub(key0)}>{key0 === 'free' ? (lang === 'zh' ? '开始使用' : 'Get Started') : key0 === 'pro' ? t.upgrade : (lang === 'zh' ? '预约' : 'Reserve')}</button><ul className='plain-list pricing-list'>{planItems[key0].map((item) => <li key={item}>{item}</li>)}</ul></div>)}</section><section className='card compare-card'><div className='section-header'><div><div className='eyebrow'>{pricingText.comparisonEyebrow}</div><h2>{t.compare}</h2></div></div><div className='compare-table top-gap'><div className='compare-plan-row'><div className='compare-plan-spacer' /><div className='compare-plan-head free'>{t.free}</div><div className='compare-plan-head pro'>{t.pro}</div><div className='compare-plan-head enterprise'>{lang === 'zh' ? '团队版（预留）' : 'Team (Reserved)'}</div></div><div className='compare-row compare-head'><div>{t.feature}</div><div>{t.free}</div><div>{t.pro}</div><div>{lang === 'zh' ? '团队版（预留）' : 'Team (Reserved)'}</div></div>{PRICING_FEATURES.map((row) => <div className='compare-row' key={row[1]}><div>{lang === 'zh' ? row[0] : row[1]}</div><div><b>{qp(row[2].free)}</b></div><div><b>{qp(row[2].pro)}</b></div><div><b>{qp(row[2].enterprise)}</b></div></div>)}</div></section></div>}
-  {view === 'subscription' && <section className='workspace-grid subscription-grid'><div className='card subscription-card'><div className='page-heading'><div className='eyebrow'>{subscriptionText.pageEyebrow}</div><h1>{t.subscribe}</h1></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{t.plan}</strong><br />{t[checkout]}</div><div className='helper-inline'><strong>{t.email}</strong><br />{email || '--'}</div></div></div><div className='card'><Field label={subscriptionText.billingCycleLabel}><select value={cycle} onChange={(event) => setCycle(event.target.value)}><option value='monthly'>{subscriptionText.monthly}</option><option value='yearly'>{subscriptionText.yearly}</option></select></Field><Field label={t.email}><input value={email} onChange={(event) => setEmail(event.target.value)} /></Field><div className='hero-actions wrap-actions top-gap'><button className='button ghost' onClick={() => nav('pricing')}>{t.cancel}</button><button className='button primary' onClick={doSub}>{t.confirmSub}</button></div></div></section>}
-  {view === 'success' && <section className='card success-card accent-card'><div className='page-heading'><div className='eyebrow'>{statusText.successEyebrow}</div><h1>{t.success}</h1></div><div className='success-points'><div><strong>{t[plan]}</strong><p>{lang === 'zh' ? P[plan].priceZh : P[plan].priceEn}</p></div><div><strong>{t.export}</strong><p>{P[plan].exp.join(', ').toUpperCase()}</p></div></div><div className='hero-actions wrap-actions'><button className='button primary' onClick={() => nav('dashboard')}>{t.goHome}</button><button className='button ghost' onClick={openFreshIssue}>{t.new}</button></div></section>}
+{view === 'pricing' && <div className='pricing-stack pricing-page'><section className='pricing-header'><div className='page-heading pricing-heading'><div className='eyebrow'>{pricingText.pageEyebrow}</div><h1>{pricingText.heroTitle}</h1><p>{upgradeWhy || pricingText.introFallback}</p></div><div className='hero-actions wrap-actions pricing-actions-center'><label className='mini-panel'>{pricingText.currencyLabel}<select className='inline-select' value={selectedCurrency} onChange={(event) => setCurrency(event.target.value)}><option value='CNY'>CNY</option><option value='USD'>USD</option></select></label><button className='button ghost' onClick={() => nav('help')}>{pricingText.helpCtaLabel}</button><button className='button secondary' onClick={() => contactConsultation()}>{pricingText.contactCtaLabel}</button></div><p className='muted pricing-note'>{pricingText.pricingHint}</p></section><section className='card pricing-status-card'><div className='section-header'><div><div className='eyebrow'>{pricingText.versionStatusLabel}</div><h2>{t.plan}</h2></div></div><div className='helper-strip top-gap'><div><strong>{currentPlanStatusText}</strong><p className='muted'>{currentPlanStatusDescription}</p></div><div><strong>{pricingText.currencyLabel}</strong><p className='muted'>{selectedCurrency}</p></div><div><strong>{pricingText.cycleLabel}</strong><p className='muted'>{pricingText.cards.pro.cycleLabels[displayCycle]}</p></div></div></section><section className='pricing-grid pricing-hero-grid'>{['free', 'pro', 'enterprise'].map((key0) => <div className={`card plan-card pricing-tier ${sessionPlan === key0 ? 'featured' : ''} ${key0 === 'enterprise' ? 'enterprise-tier' : ''}`} key={key0}>{key0 === 'pro' ? <div className='pricing-recommend'>{planCards.pro.recommend}</div> : null}<div className='eyebrow'>{planCards[key0].eyebrow}</div><h2>{planCards[key0].title}</h2>{key0 === 'pro' ? <div className='billing-switcher top-gap'>{['monthly', 'quarterly', 'yearly'].map((option) => <button key={option} className={`segmented ${displayCycle === option ? 'active' : ''}`} onClick={() => setCycle(option)}>{planCards.pro.cycleLabels[option]}{option === 'yearly' ? <span className='billing-badge'>{planCards.pro.yearlyBadge}</span> : null}</button>)}</div> : null}<div className='price'>{getPlanPriceLabel(key0)}</div><button className={`button ${key0 === 'pro' ? 'primary pricing-cta' : key0 === 'enterprise' ? 'secondary pricing-cta' : 'ghost pricing-cta'}`} onClick={() => sub(key0)} disabled={key0 === 'pro' && sessionPlan === 'enterprise'}>{getPlanButtonLabel(key0)}</button><ul className='plain-list pricing-list'>{planItems[key0].map((item) => <li key={item}>{item}</li>)}</ul></div>)}</section><section className='card compare-card'><div className='section-header'><div><div className='eyebrow'>{pricingText.comparisonEyebrow}</div><h2>{pricingText.comparisonTitle}</h2></div><button className='button ghost' onClick={() => nav('help')}>{pricingText.learnPlansLabel}</button></div><div className='compare-table top-gap'><div className='compare-plan-row'><div className='compare-plan-spacer' /><div className='compare-plan-head free'>{planLabel('free', lang)}</div><div className='compare-plan-head pro'>{planLabel('pro', lang)}</div><div className='compare-plan-head enterprise'>{planLabel('enterprise', lang)}</div></div><div className='compare-row compare-head'><div>{t.feature}</div><div>{planLabel('free', lang)}</div><div>{planLabel('pro', lang)}</div><div>{planLabel('enterprise', lang)}</div></div>{PRICING_FEATURES.map((row) => <div className='compare-row' key={row[1]}><div>{lang === 'zh' ? row[0] : row[1]}</div><div><b>{qp(row[2].free)}</b></div><div><b>{qp(row[2].pro)}</b></div><div><b>{qp(row[2].enterprise)}</b></div></div>)}</div></section></div>}
+{view === 'subscription' && <section className='workspace-grid subscription-grid'><div className='card subscription-card'><div className='page-heading'><div className='eyebrow'>{subscriptionText.pageEyebrow}</div><h1>{t.subscribe}</h1></div><div className='stack-list top-gap'><div className='helper-inline'><strong>{t.plan}</strong><br />{planLabel(checkout, lang)}</div><div className='helper-inline'><strong>{subscriptionText.billingCycleLabel}</strong><br />{pricingText.cards.pro.cycleLabels[displayCycle]}</div><div className='helper-inline'><strong>{pricingText.currencyLabel}</strong><br />{selectedCurrency}</div><div className='helper-inline'><strong>{lang === 'zh' ? '显示价格' : 'Displayed Price'}</strong><br />{getPlanPriceLabel(checkout)}</div><div className='helper-inline'><strong>{t.email}</strong><br />{email || '--'}</div></div></div><div className='card'><Field label={subscriptionText.billingCycleLabel}><select value={cycle} onChange={(event) => setCycle(event.target.value)}><option value='monthly'>{subscriptionText.monthly}</option><option value='quarterly'>{subscriptionText.quarterly}</option><option value='yearly'>{subscriptionText.yearly}</option></select></Field><Field label={t.email}><input value={email} onChange={(event) => setEmail(event.target.value)} /></Field><div className='hero-actions wrap-actions top-gap'><button className='button ghost' onClick={() => nav('pricing')}>{t.cancel}</button><button className='button primary' onClick={doSub}>{t.confirmSub}</button></div></div></section>}
+{view === 'success' && <section className='card success-card accent-card'><div className='page-heading'><div className='eyebrow'>{statusText.successEyebrow}</div><h1>{t.success}</h1></div><div className='success-points'><div><strong>{currentPlanLabel}</strong><p>{getPlanPriceLabel(sessionPlan)}</p></div><div><strong>{t.export}</strong><p>{P[sessionPlan].exp.join(', ').toUpperCase()}</p></div></div><div className='hero-actions wrap-actions'><button className='button primary' onClick={() => nav('dashboard')}>{t.goHome}</button><button className='button ghost' onClick={openFreshIssue}>{t.new}</button></div></section>}
   {view === 'records' && <section className='card records-card'><div className='page-heading'><div className='eyebrow'>{recordsText.pageEyebrow}</div><h1>{t.recordManage}</h1></div><div className='records-toolbar top-gap'><input placeholder={recordsText.searchPlaceholder} value={search} onChange={(event) => setSearch(event.target.value)} /></div><div className='records-list top-gap'>{rows.length ? rows.map((item) => <div className='record-row' key={item.id}><div><strong>{item.title}</strong><p>{item.basic.productName || '--'} / {item.basic.customer || '--'}</p><small>{fmt(item.updatedAt, lang)}</small></div><div className='inline-actions'><div className='status-pill'>{stat(item.status)}</div><button className='button ghost' onClick={() => open(item)}>{t.open}</button><button className='button primary' onClick={() => remove(item.id)}>{t.delete}</button></div></div>) : <div className='empty-state'>{t.emptyRecords}</div>}</div></section>}
-  {view === 'help' && <section className='pricing-stack'><div className='page-heading'><div className='eyebrow'>{helpText.pageEyebrow}</div><h1>{t.helpTitle}</h1></div><div className='help-grid'><div><h3>{t.about}</h3><p>{helpText.aboutDescription}</p></div><div><h3>{t.usage}</h3><p>{helpText.usageDescription}</p></div><div><h3>{t.contact}</h3><p>{t.profile}: {helpText.profileUrl}</p><p>{t.email}: {helpText.emailPlaceholder}</p><p>{t.wechat}: {helpText.wechatPlaceholder}</p></div><div><h3>{t.debug}</h3><p>{helpText.debugDescription}</p></div></div></section>}
-</main><Modal open={loginOpen} title={t.login} onClose={() => setLoginOpen(false)}><div className='stack-list'><p className='muted'>{t.loginHint}</p><Field label={t.email}><input value={email} onChange={(event) => setEmail(event.target.value)} /></Field><Field label={t.code}><input value={code} onChange={(event) => setCode(event.target.value)} /></Field><p className='helper-inline'>MVP code: {DEFAULT_LOGIN_CODE}</p><div className='hero-actions wrap-actions'><button className='button ghost' onClick={send}>{t.sendCode}</button><button className='button primary' onClick={login}>{t.verify}</button></div></div></Modal><Modal open={exportOpen} title={t.exportSettings} onClose={() => setExportOpen(false)} className='wide-modal'><div className='export-modal-grid'><div className='export-config-stack'><p className='muted'>{t.exportHint}</p><Field label={t.format}><select value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>{P[plan].exp.map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></Field><label className='mini-panel export-toggle'><input type='checkbox' checked={keepTags} onChange={(event) => setKeepTags(event.target.checked)} /> {t.keepTags}</label><div className='export-meta-grid'><div className='mini-stat-card'><span>{t.sectionCount}</span><strong>{S.length}</strong></div><div className='mini-stat-card'><span>{t.includeTagsLabel}</span><strong>{keepTags ? t.yes : t.no}</strong></div></div><div className='helper-inline top-gap'>{lang === 'zh' ? 'PDF/Word/PPT 将按结构化 8D 报告模板生成。' : 'PDF/Word/PPT will be generated from the structured 8D report layout.'}</div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={() => setExportOpen(false)} disabled={exportBusy}>{t.cancel}</button><button className='button primary' onClick={out} disabled={exportBusy}>{exportBusy ? (lang === 'zh' ? '导出中...' : 'Exporting...') : t.confirmExport}</button></div></div><div className='export-preview-card'><div className='section-header'><div><div className='eyebrow'>{t.exportPreview}</div><h3>{t.reportPreview}</h3></div></div><div className='export-preview-shell top-gap'><div className='export-preview-hero'><strong>{cur?.title || t.untitled}</strong><p>{cur?.basic?.productName || '--'} / {cur?.basic?.customer || '--'}</p><div className='chip-row wrap-actions top-gap'>{(keepTags ? cur?.tags || [] : []).map((tag) => <span className='tag-chip' key={tag}>{tag}</span>)}</div></div><ReportSummaryCard issue={cur} locale={lang} keepTags={keepTags} /><StructuredReportView issue={cur} locale={lang} keepTags={keepTags} /></div></div></div></Modal>{toast ? <div className='toast'>{toast}</div> : null}</div>;
+  {view === 'help' && <section className='pricing-stack help-page'><div className='page-heading'><div className='eyebrow'>{helpText.pageEyebrow}</div><h1>{helpText.heroTitle}</h1><p>{helpText.heroSubtitle}</p></div><div className='hero-actions wrap-actions'><button className='button primary' onClick={() => nav('pricing')}>{helpText.pricingCta}</button><button className='button ghost' onClick={() => contactConsultation()}>{helpText.contactCta}</button></div><div className='help-grid top-gap'><div><h3>{helpText.overviewTitle}</h3><p>{helpText.overviewDescription}</p></div><div><h3>{helpText.useCasesTitle}</h3><ul className='plain-list'>{helpText.useCases.map((item) => <li key={item}>{item}</li>)}</ul></div><div><h3>{helpText.howTitle}</h3><ol className='ordered-list'>{helpText.howSteps.map((item) => <li key={item}>{item}</li>)}</ol></div><div><h3>{helpText.plansTitle}</h3><ul className='plain-list'>{helpText.plans.map((item) => <li key={item}>{item}</li>)}</ul></div><div><h3>{helpText.outputsTitle}</h3><ul className='plain-list'>{helpText.outputs.map((item) => <li key={item}>{item}</li>)}</ul></div><div><h3>{helpText.usageTitle}</h3><ul className='plain-list'>{helpText.usageNotes.map((item) => <li key={item}>{item}</li>)}</ul></div><div><h3>{helpText.contactTitle}</h3><p>{helpText.contactWebsiteLabel}: {typeof window !== 'undefined' ? window.location.origin : helpText.contactWebsiteText}</p><p>{helpText.contactEmailLabel}: {helpText.contactEmailText}</p><p>{helpText.contactWechatLabel}: {helpText.contactWechatText}</p><p>{helpText.contactBusinessTitle}: {helpText.contactBusinessText}</p></div><div><h3>{helpText.faqTitle}</h3><div className='plain-list'>{helpText.faq.map((item) => <div className='faq-card' key={item.q}><strong>{item.q}</strong><p>{item.a}</p></div>)}</div></div></div></section>}
+</main><Modal open={loginOpen} title={t.login} onClose={() => { setLoginOpen(false); setLoginNotice(''); }}><div className='stack-list'><p className='muted'>{lang === 'zh' ? '仅支持邮箱验证码登录。首次登录默认获得 3 次一键AI完整报告和 1 次引导式问题解决试用额度。' : 'Email verification login is required. First-time users receive 3 full AI reports and 1 guided workflow trial.'}</p><Field label={t.email}><input value={email} onChange={(event) => setEmail(event.target.value)} /></Field><Field label={t.code}><input value={code} onChange={(event) => setCode(event.target.value)} /></Field>{loginNotice ? <p className='helper-inline'>{loginNotice}</p> : null}<div className='hero-actions wrap-actions'><button className='button ghost' onClick={send} disabled={Boolean(authBusy)}>{authBusy === 'send' ? (lang === 'zh' ? '发送中...' : 'Sending...') : t.sendCode}</button><button className='button primary' onClick={login} disabled={Boolean(authBusy)}>{authBusy === 'verify' ? (lang === 'zh' ? '登录中...' : 'Signing in...') : t.verify}</button></div></div></Modal><Modal open={exportOpen} title={t.exportSettings} onClose={() => setExportOpen(false)} className='wide-modal'><div className='export-modal-grid'><div className='export-config-stack'><p className='muted'>{t.exportHint}</p><Field label={t.format}><select value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>{P[sessionPlan].exp.map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></Field><label className='mini-panel export-toggle'><input type='checkbox' checked={keepTags} onChange={(event) => setKeepTags(event.target.checked)} /> {t.keepTags}</label><div className='export-meta-grid'><div className='mini-stat-card'><span>{t.sectionCount}</span><strong>{S.length}</strong></div><div className='mini-stat-card'><span>{t.includeTagsLabel}</span><strong>{keepTags ? t.yes : t.no}</strong></div></div><div className='helper-inline top-gap'>{lang === 'zh' ? 'PDF/Word/PPT 将按结构化 8D 报告模板生成。' : 'PDF/Word/PPT will be generated from the structured 8D report layout.'}</div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={() => setExportOpen(false)} disabled={exportBusy}>{t.cancel}</button><button className='button primary' onClick={out} disabled={exportBusy}>{exportBusy ? (lang === 'zh' ? '导出中...' : 'Exporting...') : t.confirmExport}</button></div></div><div className='export-preview-card'><div className='section-header'><div><div className='eyebrow'>{t.exportPreview}</div><h3>{t.reportPreview}</h3></div></div><div className='export-preview-shell top-gap'><div className='export-preview-hero'><strong>{cur?.title || t.untitled}</strong><p>{cur?.basic?.productName || '--'} / {cur?.basic?.customer || '--'}</p><div className='chip-row wrap-actions top-gap'>{(keepTags ? cur?.tags || [] : []).map((tag) => <span className='tag-chip' key={tag}>{tag}</span>)}</div></div><ReportSummaryCard issue={cur} locale={lang} keepTags={keepTags} /><StructuredReportView issue={cur} locale={lang} keepTags={keepTags} /></div></div></div></Modal><Modal open={Boolean(aiOverlay)} title={aiOverlay?.title || ''} onClose={closeAiOverlay}><div className='stack-list'><p className='muted ai-overlay-message'>{aiOverlay?.message}</p><div className='warning-box'>{aiOverlay?.note}</div><div className='hero-actions wrap-actions'><button className='button ghost' onClick={closeAiOverlay}>{aiOverlay?.cancelLabel || (lang === 'zh' ? '关闭并中断' : 'Close and cancel')}</button></div></div></Modal>{toast ? <div className='toast'>{toast}</div> : null}</div>;
 }

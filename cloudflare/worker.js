@@ -1,9 +1,21 @@
-import { buildGuidedStepPrompt, buildGuidedSteps, buildPromptById } from '../shared/promptRegistry.js';
+import { buildGuidedStepPrompt, buildGuidedSteps, buildPromptById, getGuidedGeneratePromptId, getGuidedReviewPromptId } from '../shared/promptRegistry.js';
 
 const DEFAULT_LOGIN_CODE = '246810';
 const DEFAULT_CF_MODEL = '@cf/meta/llama-3.1-8b-instruct';
-const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash-lite';
 const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+const AI_LOG_TTL_SECONDS = 60 * 60 * 24 * 90;
+
+const AI_FEATURES = {
+  identifyBasics: { envKey: 'IDENTIFY_BASICS', promptId: 'identify_basics_v1' },
+  infoCheck: { envKey: 'INFO_CHECK', promptId: 'info_check_v1' },
+  generateFullReport: { envKey: 'GENERATE_FULL_REPORT', promptId: 'report_full_v4' },
+  guidedStepBrief: { envKey: 'GUIDED_STEP_BRIEF', promptId: 'guided_step_brief_v1' },
+  generateGuidedSection: { envKey: 'GENERATE_GUIDED_SECTION', promptId: 'dynamic_by_step' },
+  reviewGuidedSection: { envKey: 'REVIEW_GUIDED_SECTION', promptId: 'dynamic_by_step' },
+  rewriteGuidedStep: { envKey: 'REWRITE_GUIDED_STEP', promptId: 'guided_rewrite_v3' },
+  validateReport: { envKey: 'VALIDATE_REPORT', promptId: 'report_validate_v3' },
+};
 
 const TEMPLATE_OPTIONS = [
   ['mfg', '制造业通用模板', 'Manufacturing General'],
@@ -493,6 +505,58 @@ function defaultProblemId(problemId) {
   return problemId || `problem_${Date.now()}`;
 }
 
+function sanitizeBasicInfoPayload(value) {
+  const safe = value && typeof value === 'object' ? value : {};
+  const riskBlock = safe['风险等级'] && typeof safe['风险等级'] === 'object' ? safe['风险等级'] : {};
+  const riskValue = cleanValue(safe.riskLevel || safe['风险等级'] || riskBlock['等级']);
+  return {
+    title: cleanValue(safe.title || safe['问题标题']),
+    productName: cleanValue(safe.productName || safe['产品名称']),
+    partNo: cleanValue(safe.partNo || safe['料号/零件号']),
+    customer: cleanValue(safe.customer || safe['客户/线体/项目']),
+    foundDate: cleanValue(safe.foundDate || safe['发现日期']),
+    foundLocation: cleanValue(safe.foundLocation || safe['发现地点']),
+    issueDesc: cleanValue(safe.issueDesc || safe['问题描述']),
+    standardDesc: cleanValue(safe.standardDesc || safe['标准要求']),
+    actualDesc: cleanValue(safe.actualDesc || safe['实际结果']),
+    lotScope: cleanValue(safe.lotScope || safe['影响范围/批次']),
+    containmentDesc: cleanValue(safe.containmentDesc || safe['临时遏制线索']),
+    clueDesc: cleanValue(safe.clueDesc || safe['根因线索']),
+    actionDesc: cleanValue(safe.actionDesc || safe['建议动作']),
+    riskLevel: /customer/i.test(riskValue) || /客户升级|客诉|客户/.test(riskValue)
+      ? 'customer_escalation'
+      : /line[_\s-]?stop/i.test(riskValue) || /停线|停产/.test(riskValue)
+        ? 'line_stop'
+        : /safety/i.test(riskValue) || /安全/.test(riskValue)
+          ? 'safety'
+          : /major/i.test(riskValue) || /重大|严重/.test(riskValue)
+            ? 'major'
+            : /normal/i.test(riskValue) || /一般/.test(riskValue)
+              ? 'normal'
+              : '',
+    templateGroup: cleanValue(safe.templateGroup || safe['模板分组']),
+    missingInformation: Array.isArray(safe['缺失信息清单']) ? safe['缺失信息清单'].map(cleanValue).filter(Boolean) : [],
+    riskJudgement: cleanValue(safe.riskJudgement || safe['风险等级判断依据'] || riskBlock['判断依据']),
+  };
+}
+
+function normalizeInfoCheckPayload(value, fallbackMissing = [], locale = 'zh') {
+  const safe = value && typeof value === 'object' ? value : {};
+  const missingFields = Array.isArray(safe.missingFields)
+    ? safe.missingFields.map((item) => cleanValue(item)).filter(Boolean)
+    : fallbackMissing;
+  const notes = Array.isArray(safe.notes)
+    ? safe.notes.map((item) => cleanValue(item)).filter(Boolean)
+    : [];
+  const canGenerate = typeof safe.canGenerate === 'boolean' ? safe.canGenerate : missingFields.length === 0;
+  return {
+    missingFields,
+    canGenerate,
+    notes,
+    locale: normalizeLocale(locale),
+  };
+}
+
 
 
 function buildLocalGuidedRewrite({ stepCode, answer, basic, locale = 'zh' }) {
@@ -683,6 +747,105 @@ function buildLocalGuidedSectionResult({ stepCode, input, basic, currentSection 
   };
 }
 
+function buildLocalD1SectionOverride({ lead, champion, input, locale = 'zh', issueType }) {
+  const zh = normalizeLocale(locale) === 'zh';
+  const teamRows = zh ? [
+    { 角色: 'Champion / Sponsor', 部门岗位: '管理代表', 姓名: champion || '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '提供资源与升级决策', 职责: '资源协调与决策支持', RACI: 'A', 备注: '' },
+    { 角色: 'Team Leader', 部门岗位: '质量工程师', 姓名: lead || '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '统筹推进8D', 职责: '组织团队、推进闭环', RACI: 'R', 备注: '' },
+    { 角色: 'SME', 部门岗位: '工艺/生产/设备代表', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '提供现场与技术支持', 职责: cleanValue(input) || '待补充/待确认', RACI: 'C', 备注: '' },
+    { 角色: 'Recorder', 部门岗位: '质量专员', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '负责纪要和行动跟踪', 职责: '会议纪要、问题跟踪、资料归档', RACI: 'R', 备注: '' },
+    { 角色: '现场代表', 部门岗位: '一线代表', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '提供一线真实信息', 职责: '提供一线事实和异常复现条件', RACI: 'C', 备注: '' },
+  ] : [
+    { Role: 'Champion / Sponsor', DepartmentRole: 'Management Representative', Name: champion || 'Pending', Contact: 'Pending', Necessity: 'Resource and escalation support', Responsibility: 'Resources and decisions', RACI: 'A', Notes: '' },
+    { Role: 'Team Leader', DepartmentRole: 'Quality Engineer', Name: lead || 'Pending', Contact: 'Pending', Necessity: 'Drive the 8D', Responsibility: 'Lead the cross-functional closure', RACI: 'R', Notes: '' },
+    { Role: 'SME', DepartmentRole: 'Process / Production / Equipment', Name: 'Pending', Contact: 'Pending', Necessity: 'Provide field and technical input', Responsibility: cleanValue(input) || 'Pending', RACI: 'C', Notes: '' },
+    { Role: 'Recorder', DepartmentRole: 'Quality Coordinator', Name: 'Pending', Contact: 'Pending', Necessity: 'Minutes and tracking', Responsibility: 'Minutes, action tracking, archives', RACI: 'R', Notes: '' },
+    { Role: 'Site Representative', DepartmentRole: 'Frontline Representative', Name: 'Pending', Contact: 'Pending', Necessity: 'Provide frontline facts', Responsibility: 'Field facts and abnormal reproduction support', RACI: 'C', Notes: '' },
+  ];
+
+  return {
+    code: 'D1',
+    title: zh ? '团队建立' : 'Team Establishment',
+    summary: cleanValue(input) || (zh ? '待补充/待确认' : 'Pending'),
+    blocks: [
+      {
+        type: 'table',
+        title: zh ? '问题归属判断' : 'Ownership Judgement',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: '类型', 内容: issueType || '待补充/待确认' },
+          { 项目: '牵头部门', 内容: '质量' },
+          { 项目: '参与部门', 内容: '质量、工艺、生产、设备、供应链' },
+          { 项目: '依据', 内容: cleanValue(input) || '待补充/待确认' },
+        ] : [
+          { Item: 'Type', Content: issueType || 'Pending' },
+          { Item: 'Lead Function', Content: 'Quality' },
+          { Item: 'Participating Functions', Content: 'Quality, Process, Production, Equipment, Supply Chain' },
+          { Item: 'Basis', Content: cleanValue(input) || 'Pending' },
+        ],
+      },
+      { type: 'text', title: zh ? '团队建立说明' : 'Team Setup Note', content: cleanValue(input) || (zh ? '待补充/待确认' : 'Pending') },
+      { type: 'table', title: zh ? 'D1团队表' : 'D1 Team Table', columns: Object.keys(teamRows[0] || {}), rows: teamRows },
+      {
+        type: 'table',
+        title: zh ? '沟通机制' : 'Communication Mechanism',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: 'Leader', 内容: lead || '待补充/待确认' },
+          { 项目: 'Champion', 内容: champion || '待补充/待确认' },
+          { 项目: '启动会', 内容: '待补充/待确认' },
+          { 项目: '频率', 内容: '待补充/待确认' },
+          { 项目: '升级机制', 内容: '待补充/待确认' },
+        ] : [
+          { Item: 'Leader', Content: lead || 'Pending' },
+          { Item: 'Champion', Content: champion || 'Pending' },
+          { Item: 'Kickoff', Content: 'Pending' },
+          { Item: 'Cadence', Content: 'Pending' },
+          { Item: 'Escalation', Content: 'Pending' },
+        ],
+      },
+      { type: 'text', title: zh ? '信息完整性说明' : 'Information Completeness', content: zh ? '当前成员姓名、联系方式和沟通机制细节仍需补充确认。' : 'Member names, contacts, and communication details are still pending.' },
+    ],
+  };
+}
+
+function buildLocalD1SectionResult({ input, basic, locale = 'zh' }) {
+  const zh = normalizeLocale(locale) === 'zh';
+  const lead = cleanValue(basic?.owner || basic?.teamLeader || (zh ? '待补充/待确认' : 'Pending'));
+  const champion = cleanValue(basic?.champion || (zh ? '待补充/待确认' : 'Pending'));
+  const issueType = /客户|投诉|售后|market|customer/i.test([basic?.customer, basic?.issueDesc, basic?.title].join(' '))
+    ? (zh ? '客户投诉/市场问题' : 'Customer complaint / market issue')
+    : (zh ? '制造质量问题' : 'Manufacturing quality issue');
+  return {
+    content: [
+      `问题归属判断：类型=${issueType}；牵头部门=${zh ? '质量' : 'Quality'}；参与部门=${zh ? '质量、工艺、生产、设备、供应链' : 'Quality, Process, Production, Equipment, Supply Chain'}；依据=${cleanValue(input) || cleanValue(basic?.issueDesc) || (zh ? '待补充/待确认' : 'Pending')}`,
+      `${zh ? '团队建立说明' : 'Team setup note'}：${cleanValue(input) || (zh ? '待补充/待确认' : 'Pending')}`,
+      `${zh ? '信息完整性说明' : 'Information completeness'}：${zh ? '当前成员姓名、联系方式和部分职责仍需补充确认。' : 'Member names, contacts, and some responsibilities still need confirmation.'}`,
+    ].join('\n'),
+    sectionOverride: buildLocalD1SectionOverride({ lead, champion, input, locale, issueType }),
+  };
+}
+
+function buildLocalGuidedReviewResult({ stepCode, reportContent, locale = 'zh' }) {
+  const zh = normalizeLocale(locale) === 'zh';
+  if (stepCode === 's0') {
+    const text = cleanValue(reportContent);
+    const missing = [];
+    if (!/Champion|Sponsor/.test(text)) missing.push(zh ? '缺少 Champion / Sponsor 信息' : 'Missing Champion / Sponsor');
+    if (!/RACI/i.test(text)) missing.push(zh ? '缺少 RACI 定义' : 'Missing RACI');
+    if (!/升级|Escalation|频率|启动会/.test(text)) missing.push(zh ? '沟通机制不完整' : 'Communication mechanism is incomplete');
+    return {
+      conclusion: missing.length ? (zh ? '暂不建议进入 D2，需先补齐 D1 关键信息。' : 'Do not move to D2 yet.') : (zh ? 'D1 结构基本完整，可进入 D2。' : 'D1 is structurally complete and can move to D2.'),
+      canProceed: missing.length ? (zh ? '否' : 'No') : (zh ? '是' : 'Yes'),
+      good_points: missing.length ? [] : [zh ? '已体现跨职能团队、关键角色和沟通机制。' : 'Cross-functional team, key roles, and communication are visible.'],
+      improve_points: missing,
+      missing_items: missing,
+      measures: missing.length ? missing.map((item) => zh ? `${item}，建议补充对应成员、职责或沟通安排。` : 'Add the missing D1 member, responsibility, or communication item.') : [],
+    };
+  }
+  return buildLocalGuidedAnalysis({ stepCode, content: reportContent, basic: {}, locale });
+}
+
 
 function extractJsonBlock(text) {
   if (!text || typeof text !== 'string') {
@@ -783,7 +946,34 @@ function normalizeProviderName(value) {
   return '';
 }
 
-function resolveProviderOrder(requestedProviders, requestedModel, env) {
+function normalizeProviderMode(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (!normalized || normalized === 'auto' || normalized === 'fallback') return 'auto';
+  if (['cloudflare', 'cf', 'workers-ai', 'worker-ai', 'cloudflare-ai'].includes(normalized)) return 'cloudflare';
+  if (['gemini', 'google', 'google-ai'].includes(normalized)) return 'gemini';
+  return 'auto';
+}
+
+function getFeatureEnvKey(featureKey) {
+  return AI_FEATURES[featureKey]?.envKey || String(featureKey || '').trim().toUpperCase();
+}
+
+function getFeatureProviderMode(featureKey, env) {
+  const featureEnvKey = getFeatureEnvKey(featureKey);
+  const specific = normalizeProviderMode(env[`AI_PROVIDER_MODE_${featureEnvKey}`]);
+  if (specific !== 'auto') return specific;
+  return normalizeProviderMode(env.AI_PROVIDER_MODE);
+}
+
+function resolveProviderOrder(requestedProviders, requestedModel, env, featureKey = '') {
+  const forcedMode = getFeatureProviderMode(featureKey, env);
+  if (forcedMode === 'cloudflare') {
+    return ['cloudflare'];
+  }
+  if (forcedMode === 'gemini') {
+    return ['gemini'];
+  }
+
   if (Array.isArray(requestedProviders) && requestedProviders.length) {
     return requestedProviders
       .map(normalizeProviderName)
@@ -798,7 +988,7 @@ function resolveProviderOrder(requestedProviders, requestedModel, env) {
     return ['gemini'];
   }
 
-  const envOrder = String(env.AI_PROVIDER_ORDER || 'cloudflare,gemini')
+  const envOrder = String(env.AI_PROVIDER_ORDER || 'gemini,cloudflare')
     .split(',')
     .map(normalizeProviderName)
     .filter(Boolean);
@@ -806,11 +996,16 @@ function resolveProviderOrder(requestedProviders, requestedModel, env) {
   return envOrder.length ? envOrder : ['cloudflare', 'gemini'];
 }
 
-function hasAnyAiProvider(env, requestedProviders, requestedModel) {
-  return resolveProviderOrder(requestedProviders, requestedModel, env).some((provider) => hasConfiguredProvider(provider, env));
+function hasAnyAiProvider(env, requestedProviders, requestedModel, featureKey = '') {
+  return resolveProviderOrder(requestedProviders, requestedModel, env, featureKey).some((provider) => hasConfiguredProvider(provider, env));
 }
 
-function resolveCloudflareModel(requestedModel, env) {
+function resolveCloudflareModel(requestedModel, env, featureKey = '') {
+  const featureEnvKey = getFeatureEnvKey(featureKey);
+  const override = String(env[`CF_AI_MODEL_${featureEnvKey}`] || '').trim();
+  if (override) {
+    return override;
+  }
   const cleaned = String(requestedModel || '').trim();
   if (cleaned.startsWith('@cf/')) {
     return cleaned;
@@ -818,7 +1013,12 @@ function resolveCloudflareModel(requestedModel, env) {
   return String(env.CF_AI_MODEL || DEFAULT_CF_MODEL);
 }
 
-function resolveGeminiModel(requestedModel, env) {
+function resolveGeminiModel(requestedModel, env, featureKey = '') {
+  const featureEnvKey = getFeatureEnvKey(featureKey);
+  const override = String(env[`GEMINI_MODEL_${featureEnvKey}`] || '').trim();
+  if (override) {
+    return override.replace(/^models\//, '');
+  }
   const cleaned = String(requestedModel || '').trim();
   if (cleaned.startsWith('gemini:')) {
     return cleaned.slice('gemini:'.length).trim() || String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
@@ -832,18 +1032,47 @@ function resolveGeminiModel(requestedModel, env) {
   return String(env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
 }
 
-function getGeminiEndpoint(env, requestedModel) {
+function getGeminiEndpoint(env, requestedModel, featureKey = '') {
   const baseUrl = String(env.GEMINI_BASE_URL || DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, '');
-  const model = resolveGeminiModel(requestedModel, env).replace(/^models\//, '');
+  const model = resolveGeminiModel(requestedModel, env, featureKey).replace(/^models\//, '');
   return `${baseUrl}/${model}:generateContent`;
 }
 
-async function runCloudflareAiJson({ env, requestedModel, systemPrompt, userPrompt }) {
+function resolveFeatureRuntime(featureKey, promptId, requestedModel, requestedProviders, env) {
+  const providers = resolveProviderOrder(requestedProviders, requestedModel, env, featureKey);
+  const configuredProviders = providers.filter((provider) => hasConfiguredProvider(provider, env));
+  return {
+    featureKey,
+    promptId,
+    providerMode: getFeatureProviderMode(featureKey, env),
+    providerOrder: providers,
+    configuredProviders,
+    cloudflareModel: resolveCloudflareModel(requestedModel, env, featureKey),
+    geminiModel: resolveGeminiModel(requestedModel, env, featureKey),
+  };
+}
+
+async function writeAiUsageLog(env, event) {
+  const payload = {
+    type: 'ai_usage',
+    ...event,
+  };
+  console.log(JSON.stringify(payload));
+
+  if (env?.AI_USAGE_LOGS && typeof env.AI_USAGE_LOGS.put === 'function') {
+    const email = String(event?.accountEmail || 'anonymous').trim().toLowerCase() || 'anonymous';
+    const key = `usage:${email}:${String(Date.now()).padStart(13, '0')}:${Math.random().toString(16).slice(2, 8)}`;
+    await env.AI_USAGE_LOGS.put(key, JSON.stringify(payload), { expirationTtl: AI_LOG_TTL_SECONDS });
+  }
+}
+
+async function runCloudflareAiJson({ env, requestedModel, systemPrompt, userPrompt, featureKey }) {
   if (!hasAiBinding(env)) {
     throw new Error('Cloudflare AI binding is not available.');
   }
 
-  const aiResult = await env.AI.run(resolveCloudflareModel(requestedModel, env), {
+  const model = resolveCloudflareModel(requestedModel, env, featureKey);
+  const aiResult = await env.AI.run(model, {
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
@@ -857,15 +1086,22 @@ async function runCloudflareAiJson({ env, requestedModel, systemPrompt, userProm
     throw new Error(`Cloudflare AI returned non-JSON content: ${rawText.slice(0, 240)}`);
   }
 
-  return parsed.data;
+  return {
+    data: parsed.data,
+    meta: {
+      provider: 'cloudflare',
+      model,
+    },
+  };
 }
 
-async function runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt }) {
+async function runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt, featureKey }) {
   if (!hasGeminiConfig(env)) {
     throw new Error('Gemini API key is not configured.');
   }
 
-  const response = await fetch(getGeminiEndpoint(env, requestedModel), {
+  const model = resolveGeminiModel(requestedModel, env, featureKey);
+  const response = await fetch(getGeminiEndpoint(env, requestedModel, featureKey), {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -901,23 +1137,87 @@ async function runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt }
     throw new Error(`Gemini returned non-JSON content: ${rawText.slice(0, 240)}`);
   }
 
-  return parsed.data;
+  return {
+    data: parsed.data,
+    meta: {
+      provider: 'gemini',
+      model,
+    },
+  };
 }
 
-async function runAiJson({ env, requestedModel, requestedProviders, systemPrompt, userPrompt }) {
-  const providers = resolveProviderOrder(requestedProviders, requestedModel, env);
+async function runAiJson({ env, requestedModel, requestedProviders, systemPrompt, userPrompt, featureKey = '', promptId = '', actor = null, context = {} }) {
+  const runtime = resolveFeatureRuntime(featureKey, promptId, requestedModel, requestedProviders, env);
+  const providers = runtime.providerOrder;
   const errors = [];
+  const startedAt = Date.now();
 
   for (const provider of providers) {
     try {
       if (provider === 'cloudflare') {
-        return await runCloudflareAiJson({ env, requestedModel, systemPrompt, userPrompt });
+        const result = await runCloudflareAiJson({ env, requestedModel, systemPrompt, userPrompt, featureKey });
+        await writeAiUsageLog(env, {
+          ts: new Date().toISOString(),
+          durationMs: Date.now() - startedAt,
+          status: 'success',
+          accountEmail: cleanValue(actor?.email) || '',
+          accountPlan: cleanValue(actor?.plan) || '',
+          accountRole: cleanValue(actor?.role) || '',
+          featureKey,
+          promptId,
+          provider: result.meta.provider,
+          model: result.meta.model,
+          context,
+        });
+        return {
+          data: result.data,
+          meta: {
+            ...runtime,
+            provider: result.meta.provider,
+            model: result.meta.model,
+          },
+        };
       }
       if (provider === 'gemini') {
-        return await runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt });
+        const result = await runGeminiAiJson({ env, requestedModel, systemPrompt, userPrompt, featureKey });
+        await writeAiUsageLog(env, {
+          ts: new Date().toISOString(),
+          durationMs: Date.now() - startedAt,
+          status: 'success',
+          accountEmail: cleanValue(actor?.email) || '',
+          accountPlan: cleanValue(actor?.plan) || '',
+          accountRole: cleanValue(actor?.role) || '',
+          featureKey,
+          promptId,
+          provider: result.meta.provider,
+          model: result.meta.model,
+          context,
+        });
+        return {
+          data: result.data,
+          meta: {
+            ...runtime,
+            provider: result.meta.provider,
+            model: result.meta.model,
+          },
+        };
       }
     } catch (error) {
       errors.push(`${provider}: ${error.message}`);
+      await writeAiUsageLog(env, {
+        ts: new Date().toISOString(),
+        durationMs: Date.now() - startedAt,
+        status: 'error',
+        accountEmail: cleanValue(actor?.email) || '',
+        accountPlan: cleanValue(actor?.plan) || '',
+        accountRole: cleanValue(actor?.role) || '',
+        featureKey,
+        promptId,
+        provider,
+        model: provider === 'cloudflare' ? resolveCloudflareModel(requestedModel, env, featureKey) : resolveGeminiModel(requestedModel, env, featureKey),
+        error: error.message,
+        context,
+      });
     }
   }
 
@@ -961,31 +1261,229 @@ function textResponse(message, status = 500) {
   });
 }
 
+function splitCsv(value) {
+  return String(value || '')
+    .split(',')
+    .map((item) => String(item || '').trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function dbgLike(url) {
+  const hostname = String(url?.hostname || '').trim().toLowerCase();
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
 function getLoginCode(env) {
   return String(env.DEBUG_LOGIN_CODE || DEFAULT_LOGIN_CODE);
 }
 
-async function handleIdentifyBasics(body) {
+function getAuthCodeSecret(env) {
+  return String(env.AUTH_CODE_SECRET || env.DEBUG_LOGIN_CODE || DEFAULT_LOGIN_CODE || '8d-ai-copilot-auth').trim();
+}
+
+function getAuthEmailFrom(env) {
+  return String(env.AUTH_EMAIL_FROM || '').trim();
+}
+
+function resolveAccountPlan(email, env) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!normalizedEmail) return 'free';
+  if (splitCsv(env.ADMIN_EMAILS).includes(normalizedEmail)) return 'enterprise';
+  if (splitCsv(env.PRO_EMAILS).includes(normalizedEmail)) return 'pro';
+  return 'free';
+}
+
+function getPlanLimits(plan) {
+  if (plan === 'enterprise') {
+    return { full: null, guided: null, period: 'unlimited' };
+  }
+  if (plan === 'pro') {
+    return { full: 10, guided: 3, period: 'monthly' };
+  }
+  return { full: 3, guided: 1, period: 'lifetime' };
+}
+
+function buildAccountProfile(email, env) {
+  const plan = resolveAccountPlan(email, env);
+  return {
+    email: String(email || '').trim(),
+    plan,
+    role: plan === 'enterprise' ? 'admin' : (plan === 'pro' ? 'pro' : 'trial'),
+    limits: getPlanLimits(plan),
+  };
+}
+
+function formatEmailSentMessage(locale) {
+  return normalizeLocale(locale) === 'zh'
+    ? '已发送，若长时间没有收到验证码，请检查垃圾邮件。'
+    : 'Verification code sent. If it does not arrive soon, please check your spam folder.';
+}
+
+function formatInvalidEmailMessage(locale) {
+  return normalizeLocale(locale) === 'zh'
+    ? '请输入有效邮箱地址。'
+    : 'Please enter a valid email address.';
+}
+
+function formatEmailProviderMissingMessage(locale) {
+  return normalizeLocale(locale) === 'zh'
+    ? '验证码邮件服务未配置，请联系管理员配置发送邮箱。'
+    : 'Email delivery is not configured yet. Please ask the administrator to configure the mail sender.';
+}
+
+function formatInvalidCodeMessage(locale) {
+  return normalizeLocale(locale) === 'zh'
+    ? '验证码无效或已过期，请重新获取。'
+    : 'The verification code is invalid or expired. Please request a new one.';
+}
+
+async function createEmailCode(email, env, slotOffset = 0) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const secret = getAuthCodeSecret(env);
+  const slot = Math.floor(Date.now() / (10 * 60 * 1000)) + slotOffset;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(`${normalizedEmail}:${slot}`));
+  const hash = Array.from(new Uint8Array(signature)).map((value) => value.toString(16).padStart(2, '0')).join('');
+  const numeric = Number.parseInt(hash.slice(0, 12), 16) % 1000000;
+  return numeric.toString().padStart(6, '0');
+}
+
+async function verifyEmailCodeValue(email, code, env) {
+  const normalizedCode = String(code || '').trim();
+  if (!normalizedCode) return false;
+  const validCodes = await Promise.all([
+    createEmailCode(email, env, 0),
+    createEmailCode(email, env, -1),
+  ]);
+  return validCodes.includes(normalizedCode);
+}
+
+async function sendVerificationEmail(env, email, code, locale) {
+  const resendApiKey = String(env.RESEND_API_KEY || '').trim();
+  const sender = getAuthEmailFrom(env);
+  if (!resendApiKey || !sender) {
+    return {
+      ok: false,
+      reason: 'not_configured',
+    };
+  }
+
+  const zh = normalizeLocale(locale) === 'zh';
+  const subject = zh ? '8D AI Copilot 登录验证码' : 'Your 8D AI Copilot verification code';
+  const html = zh
+    ? `<div style="font-family:Arial,'Microsoft YaHei',sans-serif;line-height:1.7;color:#1f2937"><h2>登录验证码</h2><p>你的验证码为：</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>验证码 10 分钟内有效。若不是你本人操作，请忽略此邮件。</p></div>`
+    : `<div style="font-family:Arial,sans-serif;line-height:1.7;color:#1f2937"><h2>Verification code</h2><p>Your login code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>The code is valid for 10 minutes. If this was not you, please ignore this email.</p></div>`;
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${resendApiKey}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: sender,
+      to: [email],
+      subject,
+      html,
+    }),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    return {
+      ok: false,
+      reason: 'provider_failed',
+      detail,
+    };
+  }
+
+  return { ok: true };
+}
+
+async function handleIdentifyBasics(body, env) {
   const locale = normalizeLocale(body?.locale);
+  const fallback = enrichBasicInfo({ naturalInput: body?.naturalInput || '' }, locale);
+  let data = fallback;
+  let aiMeta = null;
+
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'identifyBasics')) {
+    try {
+      const aiPrompts = buildPromptById('identify_basics_v1', { naturalInput: body?.naturalInput || '', locale });
+      const aiResult = await runAiJson({
+        env,
+        requestedModel: body?.model,
+        requestedProviders: body?.providers,
+        systemPrompt: aiPrompts.systemPrompt,
+        userPrompt: aiPrompts.userPrompt,
+        featureKey: 'identifyBasics',
+        promptId: 'identify_basics_v1',
+        actor: body?.actor,
+        context: { route: 'identifyBasics' },
+      });
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
+      data = enrichBasicInfo({
+        naturalInput: body?.naturalInput || '',
+        ...sanitizeBasicInfoPayload(aiData),
+      }, locale);
+    } catch {}
+  }
+
   return jsonResponse({
     ok: true,
-    data: enrichBasicInfo({ naturalInput: body?.naturalInput || '' }, locale),
+    data,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
-async function handleInfoCheck(problemId, body) {
+async function handleInfoCheck(problemId, body, env) {
   const locale = normalizeLocale(body?.locale);
   const normalizedBasic = enrichBasicInfo(body?.basic || {}, locale);
   const labels = body?.labels || INFO_LABELS[locale];
-  const missingFields = getMissingFields(normalizedBasic, labels, locale);
+  const fallbackMissingFields = getMissingFields(normalizedBasic, labels, locale);
+  let result = {
+    missingFields: fallbackMissingFields,
+    canGenerate: fallbackMissingFields.length === 0,
+    notes: [],
+  };
+  let aiMeta = null;
+
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'infoCheck')) {
+    try {
+      const aiPrompts = buildPromptById('info_check_v1', { basic: normalizedBasic, locale });
+      const aiResult = await runAiJson({
+        env,
+        requestedModel: body?.model,
+        requestedProviders: body?.providers,
+        systemPrompt: aiPrompts.systemPrompt,
+        userPrompt: aiPrompts.userPrompt,
+        featureKey: 'infoCheck',
+        promptId: 'info_check_v1',
+        actor: body?.actor,
+        context: { route: 'infoCheck', problemId: defaultProblemId(problemId) },
+      });
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
+      result = normalizeInfoCheckPayload(aiData, fallbackMissingFields, locale);
+      if (!result.missingFields.length && fallbackMissingFields.length) {
+        result.missingFields = fallbackMissingFields;
+      }
+      result.canGenerate = result.missingFields.length === 0;
+    } catch {}
+  }
 
   return jsonResponse({
     ok: true,
     problemId: defaultProblemId(problemId),
-    data: {
-      missingFields,
-      canGenerate: missingFields.length === 0,
-    },
+    data: result,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
@@ -1003,16 +1501,23 @@ async function buildReportResponse({ env, body, mode }) {
   });
 
   let item = fallbackItem;
-  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+  let aiMeta = null;
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'generateFullReport')) {
     try {
       const aiPrompts = buildPromptById('report_full_v4', { basic: normalizedBasic, guidedAnswers, locale, mode });
-      const aiData = await runAiJson({
+      const aiResult = await runAiJson({
         env,
         requestedModel: body?.model,
         requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
+        featureKey: 'generateFullReport',
+        promptId: 'report_full_v4',
+        actor: body?.actor,
+        context: { route: 'generateFullReport', mode, problemId: defaultProblemId(body?.problemId), issueId: body?.issueId || '' },
       });
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
       const aiSections = normalizeSectionMap(aiData?.sections);
       const mergedSections = SECTION_CODES.reduce((acc, [code]) => {
         acc[code] = aiSections[code] || fallbackItem.sections[code] || '';
@@ -1035,6 +1540,7 @@ async function buildReportResponse({ env, body, mode }) {
     ok: true,
     problemId: defaultProblemId(body?.problemId),
     data: item,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
@@ -1053,17 +1559,24 @@ async function handleGuidedStepBrief(env, problemId, stepCode, body) {
   const locale = normalizeLocale(body?.locale);
   const normalizedBasic = enrichBasicInfo(body?.basic || {}, locale);
   let data = buildLocalGuidedBrief({ stepCode, basic: normalizedBasic, locale });
+  let aiMeta = null;
 
-  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'guidedStepBrief')) {
     try {
       const aiPrompts = buildPromptById('guided_step_brief_v1', { stepCode, basic: normalizedBasic, locale });
-      const aiData = await runAiJson({
+      const aiResult = await runAiJson({
         env,
         requestedModel: body?.model,
         requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
+        featureKey: 'guidedStepBrief',
+        promptId: 'guided_step_brief_v1',
+        actor: body?.actor,
+        context: { route: 'guidedStepBrief', problemId: defaultProblemId(problemId), stepCode },
       });
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
       data = {
         summary: cleanValue(aiData?.summary) || data.summary,
         work_items: Array.isArray(aiData?.work_items) ? aiData.work_items.map(cleanValue).filter(Boolean) : data.work_items,
@@ -1078,6 +1591,7 @@ async function handleGuidedStepBrief(env, problemId, stepCode, body) {
     problemId: defaultProblemId(problemId),
     stepCode,
     data,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
@@ -1093,39 +1607,94 @@ async function handleSaveGuidedStep(problemId, stepCode, body) {
 async function handleGenerateGuidedStep(env, problemId, stepCode, body) {
   const locale = normalizeLocale(body?.locale);
   const normalizedBasic = enrichBasicInfo(body?.basic || {}, locale);
-  let result = buildLocalGuidedSectionResult({
-    stepCode,
-    input: body?.input || '',
-    basic: normalizedBasic,
-    currentSection: body?.currentSection || '',
-    locale,
-  });
+  let result = stepCode === 's0'
+    ? buildLocalD1SectionResult({
+        input: body?.input || '',
+        basic: normalizedBasic,
+        locale,
+      })
+    : buildLocalGuidedSectionResult({
+        stepCode,
+        input: body?.input || '',
+        basic: normalizedBasic,
+        currentSection: body?.currentSection || '',
+        locale,
+      });
+  let aiMeta = null;
 
-  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'generateGuidedSection')) {
     try {
-      const aiPrompts = buildPromptById('guided_section_generate_v1', {
+      const promptId = getGuidedGeneratePromptId(stepCode);
+      const aiPrompts = buildPromptById(getGuidedGeneratePromptId(stepCode), {
         stepCode,
         input: body?.input || '',
         currentSection: body?.currentSection || '',
         basic: normalizedBasic,
         locale,
       });
-      const aiData = await runAiJson({
+      const aiResult = await runAiJson({
         env,
         requestedModel: body?.model,
         requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
+        featureKey: 'generateGuidedSection',
+        promptId,
+        actor: body?.actor,
+        context: { route: 'generateGuidedSection', problemId: defaultProblemId(problemId), stepCode },
       });
-      result = {
-        content: cleanValue(aiData?.content) || result.content,
-        analysis: {
-          good_points: Array.isArray(aiData?.analysis?.good_points) ? aiData.analysis.good_points.map(cleanValue).filter(Boolean) : result.analysis.good_points,
-          improve_points: Array.isArray(aiData?.analysis?.improve_points) ? aiData.analysis.improve_points.map(cleanValue).filter(Boolean) : result.analysis.improve_points,
-          missing_items: Array.isArray(aiData?.analysis?.missing_items) ? aiData.analysis.missing_items.map(cleanValue).filter(Boolean) : result.analysis.missing_items,
-          measures: Array.isArray(aiData?.analysis?.measures) ? aiData.analysis.measures.map(cleanValue).filter(Boolean) : result.analysis.measures,
-        },
-      };
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
+      result = stepCode === 's0'
+        ? {
+            content: [
+              `问题归属判断：类型=${cleanValue(aiData?.['问题归属判断']?.['类型']) || '待补充/待确认'}；牵头部门=${cleanValue(aiData?.['问题归属判断']?.['牵头部门']) || '待补充/待确认'}；参与部门=${Array.isArray(aiData?.['问题归属判断']?.['参与部门']) ? aiData['问题归属判断']['参与部门'].map(cleanValue).filter(Boolean).join('、') : cleanValue(aiData?.['问题归属判断']?.['参与部门']) || '待补充/待确认'}；依据=${cleanValue(aiData?.['问题归属判断']?.['依据']) || '待补充/待确认'}`,
+              `团队建立说明：${cleanValue(aiData?.['团队建立说明']) || '待补充/待确认'}`,
+              `信息完整性说明：${cleanValue(aiData?.['信息完整性说明']) || '待补充/待确认'}`,
+            ].join('\n'),
+            sectionOverride: {
+              code: 'D1',
+              title: locale === 'zh' ? '团队建立' : 'Team Establishment',
+              summary: cleanValue(aiData?.['团队建立说明']) || result.sectionOverride?.summary || '待补充/待确认',
+              blocks: [
+                {
+                  type: 'table',
+                  title: locale === 'zh' ? '问题归属判断' : 'Ownership Judgement',
+                  columns: locale === 'zh' ? ['项目', '内容'] : ['Item', 'Content'],
+                  rows: locale === 'zh' ? [
+                    { 项目: '类型', 内容: cleanValue(aiData?.['问题归属判断']?.['类型']) || '待补充/待确认' },
+                    { 项目: '牵头部门', 内容: cleanValue(aiData?.['问题归属判断']?.['牵头部门']) || '待补充/待确认' },
+                    { 项目: '参与部门', 内容: Array.isArray(aiData?.['问题归属判断']?.['参与部门']) ? aiData['问题归属判断']['参与部门'].map(cleanValue).filter(Boolean).join('、') : cleanValue(aiData?.['问题归属判断']?.['参与部门']) || '待补充/待确认' },
+                    { 项目: '依据', 内容: cleanValue(aiData?.['问题归属判断']?.['依据']) || '待补充/待确认' },
+                  ] : result.sectionOverride?.blocks?.[0]?.rows || [],
+                },
+                { type: 'text', title: locale === 'zh' ? '团队建立说明' : 'Team Setup Note', content: cleanValue(aiData?.['团队建立说明']) || '待补充/待确认' },
+                {
+                  type: 'table',
+                  title: locale === 'zh' ? 'D1团队表' : 'D1 Team Table',
+                  columns: Object.keys((Array.isArray(aiData?.['D1团队表']) && aiData['D1团队表'][0]) ? aiData['D1团队表'][0] : (result.sectionOverride?.blocks?.[2]?.rows?.[0] || {})),
+                  rows: Array.isArray(aiData?.['D1团队表']) && aiData['D1团队表'].length ? aiData['D1团队表'].map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, cleanValue(value)]))) : (result.sectionOverride?.blocks?.[2]?.rows || []),
+                },
+                {
+                  type: 'table',
+                  title: locale === 'zh' ? '沟通机制' : 'Communication Mechanism',
+                  columns: locale === 'zh' ? ['项目', '内容'] : ['Item', 'Content'],
+                  rows: locale === 'zh' ? [
+                    { 项目: 'Leader', 内容: cleanValue(aiData?.['沟通机制']?.['Leader']) || '待补充/待确认' },
+                    { 项目: 'Champion', 内容: cleanValue(aiData?.['沟通机制']?.['Champion']) || '待补充/待确认' },
+                    { 项目: '启动会', 内容: cleanValue(aiData?.['沟通机制']?.['启动会']) || '待补充/待确认' },
+                    { 项目: '频率', 内容: cleanValue(aiData?.['沟通机制']?.['频率']) || '待补充/待确认' },
+                    { 项目: '升级机制', 内容: cleanValue(aiData?.['沟通机制']?.['升级机制']) || '待补充/待确认' },
+                  ] : result.sectionOverride?.blocks?.[3]?.rows || [],
+                },
+                { type: 'text', title: locale === 'zh' ? '信息完整性说明' : 'Information Completeness', content: cleanValue(aiData?.['信息完整性说明']) || '待补充/待确认' },
+              ],
+            },
+          }
+        : {
+            content: cleanValue(aiData?.content) || result.content,
+            analysis: result.analysis,
+          };
     } catch {}
   }
 
@@ -1134,6 +1703,98 @@ async function handleGenerateGuidedStep(env, problemId, stepCode, body) {
     problemId: defaultProblemId(problemId),
     stepCode,
     data: result,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
+  });
+}
+
+async function handleReviewGuidedStep(env, problemId, stepCode, body) {
+  const locale = normalizeLocale(body?.locale);
+  let data = buildLocalGuidedReviewResult({ stepCode, reportContent: body?.reportContent || '', locale });
+
+  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+    try {
+      const aiPrompts = stepCode === 's0'
+        ? buildPromptById('guided_d1_review_v1', { reportContent: body?.reportContent || '', locale })
+        : null;
+      if (aiPrompts) {
+        const aiData = await runAiJson({
+          env,
+          requestedModel: body?.model,
+          requestedProviders: body?.providers,
+          systemPrompt: aiPrompts.systemPrompt,
+          userPrompt: aiPrompts.userPrompt,
+        });
+        data = {
+          conclusion: cleanValue(aiData?.['审核结论']?.['说明']) || data.conclusion,
+          canProceed: cleanValue(aiData?.['审核结论']?.['是否可进入D2']) || data.canProceed,
+          good_points: data.good_points || [],
+          improve_points: Array.isArray(aiData?.['主要问题']) ? aiData['主要问题'].map(cleanValue).filter(Boolean) : data.improve_points,
+          missing_items: Array.isArray(aiData?.['建议补充信息清单']) ? aiData['建议补充信息清单'].map(cleanValue).filter(Boolean) : data.missing_items,
+          measures: Array.isArray(aiData?.['建议措施表']) ? aiData['建议措施表'].map((row) => cleanValue(`${row?.['问题点'] || ''}：${row?.['建议'] || ''}｜${row?.['优先级'] || ''}｜${row?.['责任角色'] || ''}`)).filter(Boolean) : data.measures,
+        };
+      }
+    } catch {}
+  }
+
+  return jsonResponse({
+    ok: true,
+    problemId: defaultProblemId(problemId),
+    stepCode,
+    data,
+  });
+}
+
+async function handleReviewGuidedStepV2(env, problemId, stepCode, body) {
+  const locale = normalizeLocale(body?.locale);
+  let data = buildLocalGuidedReviewResult({ stepCode, reportContent: body?.reportContent || '', locale });
+  let aiMeta = null;
+
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'reviewGuidedSection')) {
+    try {
+      const reviewPromptId = getGuidedReviewPromptId(stepCode);
+      const aiPrompts = reviewPromptId
+        ? buildPromptById(reviewPromptId, { stepCode, reportContent: body?.reportContent || '', locale })
+        : null;
+      if (aiPrompts) {
+        const aiResult = await runAiJson({
+          env,
+          requestedModel: body?.model,
+          requestedProviders: body?.providers,
+          systemPrompt: aiPrompts.systemPrompt,
+          userPrompt: aiPrompts.userPrompt,
+          featureKey: 'reviewGuidedSection',
+          promptId: reviewPromptId,
+          actor: body?.actor,
+          context: { route: 'reviewGuidedSection', problemId: defaultProblemId(problemId), stepCode },
+        });
+        const aiData = aiResult.data;
+        aiMeta = aiResult.meta;
+        data = {
+          conclusion: cleanValue(aiData?.['审核结论']?.['说明'] || aiData?.reviewConclusion?.note || aiData?.['瀹℃牳缁撹']?.['璇存槑']) || data.conclusion,
+          canProceed: cleanValue(aiData?.['审核结论']?.['是否可进入下一步'] || aiData?.['审核结论']?.['是否可进入D2'] || aiData?.reviewConclusion?.canProceed || aiData?.['瀹℃牳缁撹']?.['鏄惁鍙繘鍏2']) || data.canProceed,
+          good_points: Array.isArray(aiData?.['做得好的点'])
+            ? aiData['做得好的点'].map(cleanValue).filter(Boolean)
+            : (Array.isArray(aiData?.goodPoints) ? aiData.goodPoints.map(cleanValue).filter(Boolean) : (data.good_points || [])),
+          improve_points: Array.isArray(aiData?.['主要问题'])
+            ? aiData['主要问题'].map(cleanValue).filter(Boolean)
+            : (Array.isArray(aiData?.mainIssues) ? aiData.mainIssues.map(cleanValue).filter(Boolean) : data.improve_points),
+          missing_items: Array.isArray(aiData?.['建议补充信息清单'])
+            ? aiData['建议补充信息清单'].map(cleanValue).filter(Boolean)
+            : (Array.isArray(aiData?.missingInfo) ? aiData.missingInfo.map(cleanValue).filter(Boolean) : data.missing_items),
+          measures: Array.isArray(aiData?.['建议措施表'])
+            ? aiData['建议措施表'].map((row) => cleanValue(`${row?.['问题点'] || ''}：${row?.['建议'] || ''}｜${row?.['优先级'] || ''}｜${row?.['责任角色'] || ''}`)).filter(Boolean)
+            : (Array.isArray(aiData?.actions) ? aiData.actions.map((row) => cleanValue(`${row?.issue || ''}: ${row?.suggestion || ''} | ${row?.priority || ''} | ${row?.ownerRole || ''}`)).filter(Boolean) : data.measures),
+        };
+      }
+    } catch {}
+  }
+
+  return jsonResponse({
+    ok: true,
+    problemId: defaultProblemId(problemId),
+    stepCode,
+    data,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
@@ -1146,17 +1807,24 @@ async function handleRewriteGuidedStep(env, problemId, stepCode, body) {
     basic: normalizedBasic,
     locale,
   });
+  let aiMeta = null;
 
-  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'rewriteGuidedStep')) {
     try {
       const aiPrompts = buildPromptById('guided_rewrite_v3', { stepCode, answer: body?.answer || '', basic: normalizedBasic, locale });
-      const aiData = await runAiJson({
+      const aiResult = await runAiJson({
         env,
         requestedModel: body?.model,
         requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
+        featureKey: 'rewriteGuidedStep',
+        promptId: 'guided_rewrite_v3',
+        actor: body?.actor,
+        context: { route: 'rewriteGuidedStep', problemId: defaultProblemId(problemId), stepCode },
       });
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
       answer = cleanValue(aiData?.answer) || answer;
     } catch {}
   }
@@ -1166,23 +1834,31 @@ async function handleRewriteGuidedStep(env, problemId, stepCode, body) {
     problemId: defaultProblemId(problemId),
     stepCode,
     data: { answer },
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
 async function handleValidateReport(env, reportId, body) {
   const locale = normalizeLocale(body?.locale);
   let findings = validateIssueRecord(body?.issue, locale);
+  let aiMeta = null;
 
-  if (hasAnyAiProvider(env, body?.providers, body?.model)) {
+  if (hasAnyAiProvider(env, body?.providers, body?.model, 'validateReport')) {
     try {
       const aiPrompts = buildPromptById('report_validate_v3', { issue: body?.issue, locale });
-      const aiData = await runAiJson({
+      const aiResult = await runAiJson({
         env,
         requestedModel: body?.model,
         requestedProviders: body?.providers,
         systemPrompt: aiPrompts.systemPrompt,
         userPrompt: aiPrompts.userPrompt,
+        featureKey: 'validateReport',
+        promptId: 'report_validate_v3',
+        actor: body?.actor,
+        context: { route: 'validateReport', reportId },
       });
+      const aiData = aiResult.data;
+      aiMeta = aiResult.meta;
       const aiFindings = Array.isArray(aiData?.findings) ? aiData.findings : [];
       findings = aiFindings
         .map((item, index) => ({
@@ -1202,6 +1878,7 @@ async function handleValidateReport(env, reportId, body) {
     ok: true,
     reportId,
     data: findings,
+    meta: aiMeta ? { ai: aiMeta } : undefined,
   });
 }
 
@@ -1235,6 +1912,13 @@ async function handleCheckout(body) {
   });
 }
 
+function buildAiRuntimeSnapshot(env) {
+  return Object.fromEntries(Object.entries(AI_FEATURES).map(([featureKey, config]) => [
+    featureKey,
+    resolveFeatureRuntime(featureKey, config.promptId, '', [], env),
+  ]));
+}
+
 async function routeApi(request, env, url) {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders() });
@@ -1250,6 +1934,7 @@ async function routeApi(request, env, url) {
         gemini: hasGeminiConfig(env),
       },
       providerOrder: resolveProviderOrder([], '', env),
+      featureConfig: buildAiRuntimeSnapshot(env),
     });
   }
 
@@ -1264,30 +1949,52 @@ async function routeApi(request, env, url) {
 
   if (request.method === 'POST' && url.pathname === '/api/auth/email-code') {
     const email = String(body?.email || '');
+    const locale = normalizeLocale(body?.locale);
+    if (!email.includes('@')) {
+      return jsonResponse({
+        ok: false,
+        email,
+        message: formatInvalidEmailMessage(locale),
+      }, 400);
+    }
+    const code = await createEmailCode(email, env);
+    const sent = await sendVerificationEmail(env, email, code, locale);
+    if (!sent.ok && !dbgLike(url)) {
+      return jsonResponse({
+        ok: false,
+        email,
+        message: sent.reason === 'not_configured' ? formatEmailProviderMissingMessage(locale) : (normalizeLocale(locale) === 'zh' ? '验证码发送失败，请稍后重试。' : 'Failed to send verification code. Please try again later.'),
+      }, 500);
+    }
     return jsonResponse({
-      ok: email.includes('@'),
+      ok: true,
       email,
-      debugCode: getLoginCode(env),
-      message: getLoginCode(env),
+      debugCode: dbgLike(url) ? code : '',
+      message: formatEmailSentMessage(locale),
     });
   }
 
   if (request.method === 'POST' && url.pathname === '/api/auth/email-code/verify') {
     const email = String(body?.email || '');
     const code = String(body?.code || '');
+    const locale = normalizeLocale(body?.locale);
+    const ok = email.includes('@') && await verifyEmailCodeValue(email, code, env);
+    const account = ok ? buildAccountProfile(email, env) : null;
     return jsonResponse({
-      ok: email.includes('@') && code === getLoginCode(env),
+      ok,
       email,
+      account,
+      message: ok ? '' : formatInvalidCodeMessage(locale),
     });
   }
 
   if (request.method === 'POST' && url.pathname === '/api/problems') {
-    return handleIdentifyBasics(body);
+    return handleIdentifyBasics(body, env);
   }
 
   const infoCheckMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/info-check$/);
   if (request.method === 'POST' && infoCheckMatch) {
-    return handleInfoCheck(infoCheckMatch[1], body);
+    return handleInfoCheck(infoCheckMatch[1], body, env);
   }
 
   const completeGenerateMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/complete-generate$/);
@@ -1313,6 +2020,11 @@ async function routeApi(request, env, url) {
   const generateGuidedMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)\/generate$/);
   if (request.method === 'POST' && generateGuidedMatch) {
     return handleGenerateGuidedStep(env, generateGuidedMatch[1], generateGuidedMatch[2], body);
+  }
+
+  const reviewGuidedMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)\/review$/);
+  if (request.method === 'POST' && reviewGuidedMatch) {
+    return handleReviewGuidedStepV2(env, reviewGuidedMatch[1], reviewGuidedMatch[2], body);
   }
 
   const rewriteGuidedMatch = url.pathname.match(/^\/api\/problems\/([^/]+)\/guided-steps\/([^/]+)\/rewrite$/);

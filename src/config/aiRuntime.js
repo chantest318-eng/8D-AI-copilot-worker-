@@ -8,12 +8,12 @@ export const AI_RUNTIME = {
   apiBaseUrl: env.VITE_API_BASE_URL || '',
   debugLoginCode: env.VITE_DEBUG_LOGIN_CODE || '246810',
   providers: {
-    primary: env.VITE_AI_PRIMARY_PROVIDER || 'cloudflare-worker',
-    secondary: env.VITE_AI_SECONDARY_PROVIDER || 'gemini',
+    primary: env.VITE_AI_PRIMARY_PROVIDER || 'gemini',
+    secondary: env.VITE_AI_SECONDARY_PROVIDER || 'cloudflare-worker',
   },
   gemini: {
     enabled: env.VITE_GEMINI_ENABLED !== 'false',
-    model: env.VITE_GEMINI_MODEL || 'gemini-3-flash-preview',
+    model: env.VITE_GEMINI_MODEL || 'gemini-2.5-flash-lite',
     baseUrl: env.VITE_GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/models',
   },
 };
@@ -25,6 +25,7 @@ export const AI_MODELS = {
   generateFullReport: env.VITE_MODEL_GENERATE_FULL_REPORT || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
   guidedStepBrief: env.VITE_MODEL_GUIDED_BRIEF || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
   generateGuidedSection: env.VITE_MODEL_GUIDED_SECTION || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
+  reviewGuidedSection: env.VITE_MODEL_GUIDED_REVIEW || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
   rewriteGuidedStep: env.VITE_MODEL_GUIDED_REWRITE || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
   assembleGuidedReport: env.VITE_MODEL_GUIDED_ASSEMBLE || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
   validateReport: env.VITE_MODEL_VALIDATE_REPORT || env.VITE_MODEL_DEFAULT || DEFAULT_MODEL,
@@ -41,6 +42,7 @@ export const apiRoutes = {
   saveGuidedStep: (problemId, stepCode) => `/api/problems/${problemId}/guided-steps/${stepCode}`,
   guidedStepBrief: (problemId, stepCode) => `/api/problems/${problemId}/guided-steps/${stepCode}/brief`,
   generateGuidedSection: (problemId, stepCode) => `/api/problems/${problemId}/guided-steps/${stepCode}/generate`,
+  reviewGuidedSection: (problemId, stepCode) => `/api/problems/${problemId}/guided-steps/${stepCode}/review`,
   rewriteGuidedStep: (problemId, stepCode) => `/api/problems/${problemId}/guided-steps/${stepCode}/rewrite`,
   assembleGuided: (problemId) => `/api/problems/${problemId}/guided-steps/assemble`,
   updateSection: (reportId, sectionCode) => `/api/reports/${reportId}/sections/${sectionCode}`,
@@ -50,16 +52,17 @@ export const apiRoutes = {
 };
 
 export const AI_CALL_RULES = {
-  identifyBasics: { route: apiRoutes.createProblem, model: AI_MODELS.identifyBasics, providers: ['cloudflare', 'gemini'] },
-  infoCheck: { route: apiRoutes.checkProblemInfo, model: AI_MODELS.infoCheck, providers: ['cloudflare', 'gemini'] },
-  generateFullReport: { route: apiRoutes.generateFullReport, model: AI_MODELS.generateFullReport, providers: ['cloudflare', 'gemini'] },
+  identifyBasics: { route: apiRoutes.createProblem, model: AI_MODELS.identifyBasics, providers: ['gemini', 'cloudflare'] },
+  infoCheck: { route: apiRoutes.checkProblemInfo, model: AI_MODELS.infoCheck, providers: ['gemini', 'cloudflare'] },
+  generateFullReport: { route: apiRoutes.generateFullReport, model: AI_MODELS.generateFullReport, providers: ['gemini', 'cloudflare'] },
   getGuidedSteps: { route: apiRoutes.getGuidedSteps, providers: [] },
   saveGuidedStep: { route: apiRoutes.saveGuidedStep, providers: [] },
-  guidedStepBrief: { route: apiRoutes.guidedStepBrief, model: AI_MODELS.guidedStepBrief, providers: ['cloudflare', 'gemini'] },
-  generateGuidedSection: { route: apiRoutes.generateGuidedSection, model: AI_MODELS.generateGuidedSection, providers: ['cloudflare', 'gemini'] },
-  rewriteGuidedStep: { route: apiRoutes.rewriteGuidedStep, model: AI_MODELS.rewriteGuidedStep, providers: ['cloudflare', 'gemini'] },
-  assembleGuidedReport: { route: apiRoutes.assembleGuided, model: AI_MODELS.assembleGuidedReport, providers: ['cloudflare', 'gemini'] },
-  validateReport: { route: apiRoutes.validateReport, model: AI_MODELS.validateReport, providers: ['cloudflare', 'gemini'] },
+  guidedStepBrief: { route: apiRoutes.guidedStepBrief, model: AI_MODELS.guidedStepBrief, providers: ['gemini', 'cloudflare'] },
+  generateGuidedSection: { route: apiRoutes.generateGuidedSection, model: AI_MODELS.generateGuidedSection, providers: ['gemini', 'cloudflare'] },
+  reviewGuidedSection: { route: apiRoutes.reviewGuidedSection, model: AI_MODELS.reviewGuidedSection, providers: ['gemini', 'cloudflare'] },
+  rewriteGuidedStep: { route: apiRoutes.rewriteGuidedStep, model: AI_MODELS.rewriteGuidedStep, providers: ['gemini', 'cloudflare'] },
+  assembleGuidedReport: { route: apiRoutes.assembleGuided, model: AI_MODELS.assembleGuidedReport, providers: ['gemini', 'cloudflare'] },
+  validateReport: { route: apiRoutes.validateReport, model: AI_MODELS.validateReport, providers: ['gemini', 'cloudflare'] },
 };
 
 export function buildApiUrl(path) {

@@ -1,14 +1,16 @@
 export const SUBSCRIPTION_CONTENT = {
   zh: {
     pageEyebrow: 'Subscribe',
-    billingCycleLabel: '\u8d26\u671f',
-    monthly: '\u6708\u4ed8',
-    yearly: '\u5e74\u4ed8',
+    billingCycleLabel: '账期',
+    monthly: '月付',
+    quarterly: '季付',
+    yearly: '年付',
   },
   en: {
     pageEyebrow: 'Subscribe',
     billingCycleLabel: 'Billing Cycle',
     monthly: 'Monthly',
+    quarterly: 'Quarterly',
     yearly: 'Yearly',
   },
 };

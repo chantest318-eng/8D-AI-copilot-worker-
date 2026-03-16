@@ -2,6 +2,7 @@ import { AI_MODELS, AI_RUNTIME, apiRoutes, buildApiUrl, getAiModel, getAiProvide
 import { buildGuidedStepPrompt as buildSharedGuidedStepPrompt, getPromptCatalog } from '../../shared/promptRegistry.js';
 
 export const DEFAULT_LOGIN_CODE = AI_RUNTIME.debugLoginCode;
+let ACTIVE_ACTOR = null;
 
 const TEMPLATE_OPTIONS = [
   ['mfg', '\u5236\u9020\u4e1a\u901a\u7528\u6a21\u677f', 'Manufacturing General'],
@@ -682,12 +683,184 @@ function buildLocalGuidedSectionResult({ stepCode, input, basic, currentSection 
   };
 }
 
+function buildLocalD1SectionResult({ input, basic, locale = 'zh' }) {
+  const normalized = normalizeLocale(locale);
+  const zh = normalized === 'zh';
+  const lead = cleanValue(basic?.owner || basic?.teamLeader || (zh ? '待补充/待确认' : 'Pending'));
+  const champion = cleanValue(basic?.champion || (zh ? '待补充/待确认' : 'Pending'));
+  const baseType = /客户|投诉|售后|market|customer/i.test([basic?.customer, basic?.issueDesc, basic?.title].join(' '))
+    ? (zh ? '客户投诉/市场问题' : 'Customer complaint / market issue')
+    : (zh ? '制造质量问题' : 'Manufacturing quality issue');
+  return {
+    content: [
+      `问题归属判断：类型=${baseType}；牵头部门=${zh ? '质量' : 'Quality'}；参与部门=${zh ? '质量、工艺、生产、设备、供应链' : 'Quality, Process, Production, Equipment, Supply Chain'}；依据=${cleanValue(input) || cleanValue(basic?.issueDesc) || (zh ? '待补充/待确认' : 'Pending')}`,
+      `${zh ? '团队建立说明' : 'Team setup note'}：${cleanValue(input) || (zh ? '待补充/待确认' : 'Pending')}`,
+      `${zh ? '信息完整性说明' : 'Information completeness'}：${zh ? '当前成员姓名、联系方式和部分职责仍需补充确认。' : 'Member names, contacts, and some responsibilities still need confirmation.'}`,
+    ].join('\n'),
+    sectionOverride: buildD1SectionOverrideLocal({
+      lead,
+      champion,
+      input,
+      locale: normalized,
+      issueType: baseType,
+    }),
+  };
+}
+
+function buildD1SectionOverrideFromPayload(data, locale = 'zh') {
+  const normalized = normalizeLocale(locale);
+  const zh = normalized === 'zh';
+  const ownership = data?.['问题归属判断'] || {};
+  const communication = data?.['沟通机制'] || {};
+  const rawRows = Array.isArray(data?.['D1团队表']) ? data['D1团队表'] : [];
+  const teamRows = rawRows.map((row) => zh ? {
+    角色: cleanValue(row?.['角色']) || '待补充/待确认',
+    部门岗位: cleanValue(row?.['部门岗位']) || '待补充/待确认',
+    姓名: cleanValue(row?.['姓名']) || '待补充/待确认',
+    联系方式: cleanValue(row?.['联系方式']) || '待补充/待确认',
+    必要性: cleanValue(row?.['必要性']) || '待补充/待确认',
+    职责: cleanValue(row?.['职责']) || '待补充/待确认',
+    RACI: cleanValue(row?.['RACI']) || '待补充/待确认',
+    备注: cleanValue(row?.['备注']),
+  } : {
+    Role: cleanValue(row?.['角色']) || 'Pending',
+    DepartmentRole: cleanValue(row?.['部门岗位']) || 'Pending',
+    Name: cleanValue(row?.['姓名']) || 'Pending',
+    Contact: cleanValue(row?.['联系方式']) || 'Pending',
+    Necessity: cleanValue(row?.['必要性']) || 'Pending',
+    Responsibility: cleanValue(row?.['职责']) || 'Pending',
+    RACI: cleanValue(row?.['RACI']) || 'Pending',
+    Notes: cleanValue(row?.['备注']),
+  });
+
+  return {
+    code: 'D1',
+    title: zh ? '团队建立' : 'Team Establishment',
+    summary: cleanValue(data?.['团队建立说明']) || (zh ? '待补充/待确认' : 'Pending'),
+    blocks: [
+      {
+        type: 'table',
+        title: zh ? '问题归属判断' : 'Ownership Judgement',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: '类型', 内容: cleanValue(ownership?.['类型']) || '待补充/待确认' },
+          { 项目: '牵头部门', 内容: cleanValue(ownership?.['牵头部门']) || '待补充/待确认' },
+          { 项目: '参与部门', 内容: Array.isArray(ownership?.['参与部门']) ? ownership['参与部门'].map(cleanValue).filter(Boolean).join('、') : (cleanValue(ownership?.['参与部门']) || '待补充/待确认') },
+          { 项目: '依据', 内容: cleanValue(ownership?.['依据']) || '待补充/待确认' },
+        ] : [],
+      },
+      { type: 'text', title: zh ? '团队建立说明' : 'Team Setup Note', content: cleanValue(data?.['团队建立说明']) || (zh ? '待补充/待确认' : 'Pending') },
+      {
+        type: 'table',
+        title: zh ? 'D1团队表' : 'D1 Team Table',
+        columns: Object.keys(teamRows[0] || (zh ? { 角色: '', 部门岗位: '', 姓名: '', 联系方式: '', 必要性: '', 职责: '', RACI: '', 备注: '' } : { Role: '', DepartmentRole: '', Name: '', Contact: '', Necessity: '', Responsibility: '', RACI: '', Notes: '' })),
+        rows: teamRows.length ? teamRows : [zh ? { 角色: '待补充/待确认', 部门岗位: '待补充/待确认', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '待补充/待确认', 职责: '待补充/待确认', RACI: '待补充/待确认', 备注: '' } : { Role: 'Pending', DepartmentRole: 'Pending', Name: 'Pending', Contact: 'Pending', Necessity: 'Pending', Responsibility: 'Pending', RACI: 'Pending', Notes: '' }],
+      },
+      {
+        type: 'table',
+        title: zh ? '沟通机制' : 'Communication Mechanism',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: 'Leader', 内容: cleanValue(communication?.['Leader']) || '待补充/待确认' },
+          { 项目: 'Champion', 内容: cleanValue(communication?.['Champion']) || '待补充/待确认' },
+          { 项目: '启动会', 内容: cleanValue(communication?.['启动会']) || '待补充/待确认' },
+          { 项目: '频率', 内容: cleanValue(communication?.['频率']) || '待补充/待确认' },
+          { 项目: '升级机制', 内容: cleanValue(communication?.['升级机制']) || '待补充/待确认' },
+        ] : [],
+      },
+      { type: 'text', title: zh ? '信息完整性说明' : 'Information Completeness', content: cleanValue(data?.['信息完整性说明']) || (zh ? '待补充/待确认' : 'Pending') },
+    ],
+  };
+}
+
+function buildD1SectionOverrideLocal({ lead, champion, input, locale = 'zh', issueType }) {
+  const zh = locale === 'zh';
+  const teamRows = zh ? [
+    { 角色: 'Champion / Sponsor', 部门岗位: '管理代表', 姓名: champion || '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '提供资源与升级决策', 职责: '资源协调与决策支持', RACI: 'A', 备注: '' },
+    { 角色: 'Team Leader', 部门岗位: '质量工程师', 姓名: lead || '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '统筹推进8D', 职责: '组织团队、推进闭环', RACI: 'R', 备注: '' },
+    { 角色: 'SME', 部门岗位: '工艺/生产/设备代表', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '提供现场与技术支持', 职责: cleanValue(input) || '待补充/待确认', RACI: 'C', 备注: '' },
+    { 角色: 'Recorder', 部门岗位: '质量专员', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '负责纪要和行动跟踪', 职责: '会议纪要、问题跟踪、资料归档', RACI: 'R', 备注: '' },
+    { 角色: '现场代表', 部门岗位: '一线代表', 姓名: '待补充/待确认', 联系方式: '待补充/待确认', 必要性: '提供真实现场信息', 职责: '提供一线事实和异常复现条件', RACI: 'C', 备注: '' },
+  ] : [
+    { Role: 'Champion / Sponsor', DepartmentRole: 'Management Representative', Name: champion || 'Pending', Contact: 'Pending', Necessity: 'Resource and escalation support', Responsibility: 'Resources and decisions', RACI: 'A', Notes: '' },
+    { Role: 'Team Leader', DepartmentRole: 'Quality Engineer', Name: lead || 'Pending', Contact: 'Pending', Necessity: 'Drive the 8D', Responsibility: 'Lead the cross-functional closure', RACI: 'R', Notes: '' },
+    { Role: 'SME', DepartmentRole: 'Process / Production / Equipment', Name: 'Pending', Contact: 'Pending', Necessity: 'Provide field and technical input', Responsibility: cleanValue(input) || 'Pending', RACI: 'C', Notes: '' },
+    { Role: 'Recorder', DepartmentRole: 'Quality Coordinator', Name: 'Pending', Contact: 'Pending', Necessity: 'Minutes and tracking', Responsibility: 'Minutes, action tracking, archives', RACI: 'R', Notes: '' },
+    { Role: 'Site Representative', DepartmentRole: 'Frontline Representative', Name: 'Pending', Contact: 'Pending', Necessity: 'Provide frontline facts', Responsibility: 'Field facts and abnormal reproduction support', RACI: 'C', Notes: '' },
+  ];
+
+  return {
+    code: 'D1',
+    title: zh ? '团队建立' : 'Team Establishment',
+    summary: cleanValue(input) || (zh ? '待补充/待确认' : 'Pending'),
+    blocks: [
+      {
+        type: 'table',
+        title: zh ? '问题归属判断' : 'Ownership Judgement',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: '类型', 内容: issueType || '待补充/待确认' },
+          { 项目: '牵头部门', 内容: '质量' },
+          { 项目: '参与部门', 内容: '质量、工艺、生产、设备、供应链' },
+          { 项目: '依据', 内容: cleanValue(input) || '待补充/待确认' },
+        ] : [
+          { Item: 'Type', Content: issueType || 'Pending' },
+          { Item: 'Lead Function', Content: 'Quality' },
+          { Item: 'Participating Functions', Content: 'Quality, Process, Production, Equipment, Supply Chain' },
+          { Item: 'Basis', Content: cleanValue(input) || 'Pending' },
+        ],
+      },
+      { type: 'text', title: zh ? '团队建立说明' : 'Team Setup Note', content: cleanValue(input) || (zh ? '待补充/待确认' : 'Pending') },
+      { type: 'table', title: zh ? 'D1团队表' : 'D1 Team Table', columns: Object.keys(teamRows[0] || {}), rows: teamRows },
+      {
+        type: 'table',
+        title: zh ? '沟通机制' : 'Communication Mechanism',
+        columns: zh ? ['项目', '内容'] : ['Item', 'Content'],
+        rows: zh ? [
+          { 项目: 'Leader', 内容: lead || '待补充/待确认' },
+          { 项目: 'Champion', 内容: champion || '待补充/待确认' },
+          { 项目: '启动会', 内容: '待补充/待确认' },
+          { 项目: '频率', 内容: '待补充/待确认' },
+          { 项目: '升级机制', 内容: '待补充/待确认' },
+        ] : [
+          { Item: 'Leader', Content: lead || 'Pending' },
+          { Item: 'Champion', Content: champion || 'Pending' },
+          { Item: 'Kickoff', Content: 'Pending' },
+          { Item: 'Cadence', Content: 'Pending' },
+          { Item: 'Escalation', Content: 'Pending' },
+        ],
+      },
+      { type: 'text', title: zh ? '信息完整性说明' : 'Information Completeness', content: zh ? '当前成员姓名、联系方式和沟通机制细节仍需补充确认。' : 'Member names, contacts, and communication details are still pending.' },
+    ],
+  };
+}
+
+function buildLocalGuidedReviewResult({ stepCode, reportContent, locale = 'zh' }) {
+  const normalized = normalizeLocale(locale);
+  if (stepCode === 's0') {
+    const text = cleanValue(reportContent);
+    const missing = [];
+    if (!/Champion|Sponsor|Champion \/ Sponsor/.test(text)) missing.push(normalized === 'zh' ? '缺少 Champion / Sponsor 信息' : 'Missing Champion / Sponsor');
+    if (!/RACI/i.test(text)) missing.push(normalized === 'zh' ? '缺少 RACI 定义' : 'Missing RACI');
+    if (!/升级|Escalation|频率|启动会/.test(text)) missing.push(normalized === 'zh' ? '沟通机制不完整' : 'Communication mechanism is incomplete');
+    return {
+      conclusion: missing.length ? (normalized === 'zh' ? '暂不建议进入 D2，需先补齐 D1 关键信息。' : 'Do not move to D2 yet.') : (normalized === 'zh' ? 'D1 结构基本完整，可进入 D2。' : 'D1 is structurally complete and can move to D2.'),
+      canProceed: missing.length ? (normalized === 'zh' ? '否' : 'No') : (normalized === 'zh' ? '是' : 'Yes'),
+      goodPoints: missing.length ? [] : [normalized === 'zh' ? '已体现跨职能团队、关键角色和沟通机制。' : 'Cross-functional team, key roles, and communication are visible.'],
+      improvePoints: missing.map((item) => item),
+      missingItems: missing,
+      measures: missing.length ? missing.map((item) => normalized === 'zh' ? `${item}，建议在 D1 输入框补充对应成员、职责或沟通安排。` : `Add the missing D1 member, responsibility, or communication item.`) : [],
+    };
+  }
+  return buildLocalGuidedAnalysis({ stepCode, content: reportContent, basic: {}, locale: normalized });
+}
+
 export const authApi = {
-  async sendEmailCode({ email }) {
+  async sendEmailCode({ email, locale = 'zh' }) {
     if (AI_RUNTIME.useRemoteApi) {
       return request(apiRoutes.sendEmailCode, {
         method: 'POST',
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, locale }),
       });
     }
 
@@ -695,20 +868,30 @@ export const authApi = {
       ok: String(email || '').includes('@'),
       email,
       debugCode: DEFAULT_LOGIN_CODE,
-      message: DEFAULT_LOGIN_CODE,
+      message: locale === 'zh' ? '已发送，若长时间没有收到验证码，请检查垃圾邮件。' : 'Verification code sent. If it does not arrive soon, please check your spam folder.',
     };
   },
-  async verifyEmailCode({ email, code }) {
+  async verifyEmailCode({ email, code, locale = 'zh' }) {
     if (AI_RUNTIME.useRemoteApi) {
       return request(apiRoutes.verifyEmailCode, {
         method: 'POST',
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({ email, code, locale }),
       });
     }
 
+    const plan = String(email || '').toLowerCase().includes('admin') ? 'enterprise' : (String(email || '').toLowerCase().includes('pro') ? 'pro' : 'free');
     return {
       ok: String(email || '').includes('@') && code === DEFAULT_LOGIN_CODE,
       email,
+      account: {
+        email,
+        plan,
+        role: plan === 'enterprise' ? 'admin' : (plan === 'pro' ? 'pro' : 'trial'),
+        limits: plan === 'enterprise'
+          ? { full: null, guided: null, period: 'unlimited' }
+          : (plan === 'pro' ? { full: 10, guided: 3, period: 'monthly' } : { full: 3, guided: 1, period: 'lifetime' }),
+      },
+      message: String(email || '').includes('@') && code === DEFAULT_LOGIN_CODE ? '' : (locale === 'zh' ? '验证码无效或已过期，请重新获取。' : 'The verification code is invalid or expired. Please request a new one.'),
     };
   },
 };
@@ -733,14 +916,26 @@ function buildAiRequestBody(feature, payload = {}) {
   if (providers.length) {
     requestBody.providers = providers;
   }
+  if (ACTIVE_ACTOR?.email) {
+    requestBody.actor = { ...ACTIVE_ACTOR };
+  }
   return requestBody;
 }
 
+export function setActiveActor(actor) {
+  ACTIVE_ACTOR = actor && actor.email ? {
+    email: String(actor.email || '').trim(),
+    plan: String(actor.plan || '').trim(),
+    role: String(actor.role || '').trim(),
+  } : null;
+}
+
 export const problemApi = {
-  async identifyBasics({ text, locale = 'zh' }) {
+  async identifyBasics({ text, locale = 'zh', signal }) {
     if (shouldUseRemoteApi('identifyBasics')) {
       return request(apiRoutes.createProblem, {
         method: 'POST',
+        signal,
         body: JSON.stringify(buildAiRequestBody('identifyBasics', { naturalInput: text, locale })),
       });
     }
@@ -751,12 +946,13 @@ export const problemApi = {
     };
   },
 
-  async checkInfo({ problemId, basic, locale = 'zh', labels }) {
+  async checkInfo({ problemId, basic, locale = 'zh', labels, signal }) {
     const resolvedProblemId = defaultProblemId(problemId);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('infoCheck')) {
       return request(apiRoutes.checkProblemInfo(resolvedProblemId), {
         method: 'POST',
+        signal,
         body: JSON.stringify(buildAiRequestBody('infoCheck', { basic: normalizedBasic, locale })),
       });
     }
@@ -772,12 +968,13 @@ export const problemApi = {
     };
   },
 
-  async generateFullReport({ problemId, basic, locale = 'zh', issueId, createdAt, guidedAnswers = {} }) {
+  async generateFullReport({ problemId, basic, locale = 'zh', issueId, createdAt, guidedAnswers = {}, signal }) {
     const resolvedProblemId = defaultProblemId(problemId);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('generateFullReport')) {
       return request(apiRoutes.generateFullReport(resolvedProblemId), {
         method: 'POST',
+        signal,
         body: JSON.stringify(buildAiRequestBody('generateFullReport', {
           basic: normalizedBasic,
           locale,
@@ -855,12 +1052,13 @@ export const problemApi = {
     };
   },
 
-  async generateGuidedSection({ problemId, stepCode, input, basic, currentSection = '', locale = 'zh' }) {
+  async generateGuidedSection({ problemId, stepCode, input, basic, currentSection = '', locale = 'zh', signal }) {
     const resolvedProblemId = defaultProblemId(problemId);
     const normalizedBasic = enrichBasicInfo(basic, locale);
     if (shouldUseRemoteApi('generateGuidedSection')) {
       return request(apiRoutes.generateGuidedSection(resolvedProblemId, stepCode), {
         method: 'POST',
+        signal,
         body: JSON.stringify(buildAiRequestBody('generateGuidedSection', {
           input,
           currentSection,
@@ -874,7 +1072,30 @@ export const problemApi = {
       ok: true,
       problemId: resolvedProblemId,
       stepCode,
-      data: buildLocalGuidedSectionResult({ stepCode, input, basic: normalizedBasic, currentSection, locale }),
+      data: stepCode === 's0'
+        ? buildLocalD1SectionResult({ input, basic: normalizedBasic, locale })
+        : buildLocalGuidedSectionResult({ stepCode, input, basic: normalizedBasic, currentSection, locale }),
+    };
+  },
+
+  async reviewGuidedSection({ problemId, stepCode, reportContent, locale = 'zh', signal }) {
+    const resolvedProblemId = defaultProblemId(problemId);
+    if (shouldUseRemoteApi('reviewGuidedSection')) {
+      return request(apiRoutes.reviewGuidedSection(resolvedProblemId, stepCode), {
+        method: 'POST',
+        signal,
+        body: JSON.stringify(buildAiRequestBody('reviewGuidedSection', {
+          reportContent,
+          locale,
+        })),
+      });
+    }
+
+    return {
+      ok: true,
+      problemId: resolvedProblemId,
+      stepCode,
+      data: buildLocalGuidedReviewResult({ stepCode, reportContent, locale }),
     };
   },
 
